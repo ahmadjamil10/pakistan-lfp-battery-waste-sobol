@@ -49,7 +49,6 @@ if RUN:
 
 # %%
 import json
-import shutil
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -75,7 +74,7 @@ import matplotlib.pyplot as plt
 # ══ RUN CONFIG ════════════════════════════════════════════════════════
 SEED          = 20260101
 N_RUNS        = 2048
-N_DIM         = 29            # 15 scalar + 12 monthly w + 2 fork
+N_DIM         = 31            # 29 scalar + 2 fork  (S11 collapsed w[12] -> 2)
 HORIZON_START = 2018
 HORIZON_END   = 2120          # spec §6.1: keep+telecom streams land in the 2080s-90s
                               # under favourable draws; 2070 truncates and breaks
@@ -179,28 +178,49 @@ def map_unit(u, spec):
 
 
 # ══ TRANSFORM ═════════════════════════════════════════════════════════
-# Reads BANDS / PARAM_ORDER / W_COLS / FORK_COLS / FORK_ALPHA / R_GAS from
+# Reads BANDS / PARAM_ORDER / FORK_COLS / FORK_ALPHA / COPULAS / R_GAS from
 # Cell 3. Only *called* from Cell 6 onward, so notebook order is fine; on
 # import both this and Cell 3's names live in module scope before any call.
 
+def _copula_shift(u_driver, u_dep, rho):
+    """Row-wise conditional Gaussian copula (S8, S10).
+
+    Returns a new uniform for the dependent column, correlated with the driver
+    at Pearson-normal `rho`, marginal still exactly U(0,1). Deterministic per
+    row: no reordering, so LHS stratification and the Saltelli A/B/AB design
+    both survive.
+    """
+    z1 = norm.ppf(u_driver)
+    z2 = norm.ppf(u_dep)
+    return norm.cdf(rho * z1 + np.sqrt(1.0 - rho ** 2) * z2)
+
+
 def transform(U):
-    """(n, 29) unit hypercube  ->  dict of parameter arrays."""
+    """(n, 31) unit hypercube  ->  dict of parameter arrays."""
     U = np.atleast_2d(np.asarray(U, dtype=float))
     assert U.shape[1] == N_DIM, f"expected {N_DIM} columns, got {U.shape[1]}"
     U = np.clip(U, 1e-9, 1 - 1e-9)          # keep PPFs off the infinities
     P = {}
 
+    # --- S8: couple q to p BEFORE mapping, so the margin stays PERT/uniform
+    u_q = _copula_shift(U[:, PARAM_ORDER["p"]], U[:, PARAM_ORDER["q"]],
+                        COPULAS[0][2])
+
     for name, col in PARAM_ORDER.items():
-        P[name] = map_unit(U[:, col], BANDS[name])
+        P[name] = map_unit(u_q if name == "q" else U[:, col], BANDS[name])
 
-    # 12 independent monthly temperature positions, plain uniform on [0,1]
-    P["w"] = U[:, W_COLS]                                    # (n, 12)
+    # --- S11: one shared climate position, months deviate around it.
+    # Twelve independent draws partially cancelled in the annual sum; a shared
+    # draw with a spread term keeps the coupling and costs 2 dims, not 12.
+    _dev = (np.arange(12) - 5.5) / 5.5                       # -1 .. +1 shape
+    P["w"] = np.clip(P["w_shared"][:, None]
+                     + P["w_spread"][:, None] * _dev[None, :], 0.0, 1.0)
 
-    # Three-way fork by stick-breaking -> exact Dirichlet(a1, a2, a3).
-    # Guarantees divert + keep + direct == 1, so `direct` can never go
-    # negative — the failure mode is removed structurally, not by assertion.
+    # --- fork, with S10 coupling collection -> divert
     a1, a2, a3 = FORK_ALPHA
-    divert = beta.ppf(U[:, FORK_COLS[0]], a1, a2 + a3)
+    u_div = _copula_shift(U[:, PARAM_ORDER["collection"]],
+                          U[:, FORK_COLS[0]], COPULAS[1][2])
+    divert = beta.ppf(u_div, a1, a2 + a3)
     keep   = (1.0 - divert) * beta.ppf(U[:, FORK_COLS[1]], a2, a3)
     P["divert"] = divert
     P["keep"]   = keep
@@ -268,7 +288,8 @@ MINUTES_IN_MONTH = DAYS_IN_MONTH * 1440.0     # a_t is per MINUTE
 
 # ── 4. DEGRADATION COEFFICIENTS ───────────────────────────────────────
 # Ketjoy et al., Batteries 2025, 11(11), 429, Table 2 — WITH CORRECTIONS (§4).
-R_GAS   = 8.314        # J/(mol K). Paper prints kJ but computed in J.
+R_GAS   = 8.314        # J/(mol K)
+BMS_T   = 45.0         # degC — S14: above this the BMS throttles current. Paper prints kJ but computed in J.
 T_REF   = 298.15       # K = 25 degC. Paper says 293 K and calls it 25 degC.
 SOC_REF = 0.45
 
@@ -306,28 +327,50 @@ CORRECTIONS = {
 }
 
 
-# ── 5. SAMPLED INPUTS — d = 29 ────────────────────────────────────────
+# ── 5. SAMPLED INPUTS — d = 31 ────────────────────────────────────────
 # spec = (lo, hi, dist, mode[, sigma])
+#
+# S11: the 12 independent monthly positions collapsed to ONE shared position
+# plus a spread term. Twelve independent draws partially cancelled in the
+# annual sum, narrowing the band; they also cost 12 of 29 dimensions for a
+# summed ST of ~0.002. This frees 10 dimensions for the structural terms.
 BANDS = {
  # -- mass track --
  "p":            (0.0,    1.0,    "uniform",  None),
  "q":            (0.0,    1.0,    "uniform",  None),
+ "p_jitter_sd":  (0.00,   0.12,   "pert",      0.05),   # S9 per-year wobble
  # -- residential thermal --
  "T_offset":     (2.0,   22.0,    "pert",     12.0),
+ "w_shared":     (0.0,    1.0,    "uniform",  None),    # S11 one climate draw
+ "w_spread":     (0.0,    0.35,   "pert",      0.12),   # S11 month-to-month
+ "warming_rate": (0.10,   0.60,   "normal",    0.30, 0.10),  # S5 degC/decade
  # -- defection trajectory --
  "defect_2018":  (0.00,   0.10,   "pert",      0.03),
  "defect_2036":  (0.30,   0.85,   "pert",      0.55),
  "y_mid":        (2024.0, 2029.0, "pert",   2026.0),
- # -- thresholds --
- "soh_retire":   (0.72,   0.82,   "pert",      0.78),
+ # -- thresholds (S3: soh_retire now drifts across cohorts) --
+ "soh_retire18": (0.70,   0.80,   "pert",      0.75),
+ "soh_retire36": (0.62,   0.76,   "pert",      0.70),
  "soh_eol_keep": (0.40,   0.50,   "pert",      0.45),
  "soh_eol_tel":  (0.38,   0.45,   "triang",    0.40),
- # -- telecom second life --
+ # -- telecom second life (S4: duty now grows with network build-out) --
  "T_tel":        (22.0,  35.0,    "pert",     27.0),
  "SOC_tel":      (0.70,   0.95,   "pert",      0.85),
  "DOD_tel":      (0.20,   0.50,   "pert",      0.30),
- # -- collection --
+ "N_tel_base":   (0.30,   0.90,   "pert",      0.50),   # S4 was hardcoded 0.5
+ "N_tel_growth": (0.00,   0.60,   "pert",      0.25),   # S4 fractional rise
+ "refurb_gain":  (0.00,   0.08,   "pert",      0.03),   # re-grade at transfer
+ # -- fork timing (S2) --
+ "divert_mid":   (2026.0, 2034.0, "pert",   2030.0),    # S2 ramp midpoint
+ # -- collection (S12: per-stream recovery differs) --
  "collection":   (0.05,   0.70,   "pert",      0.25),
+ "coll_mult_keep":   (0.30, 0.90, "pert",      0.55),   # died in place
+ "coll_mult_divert": (0.80, 1.30, "pert",      1.10),   # commercial channel
+ # -- losses and derating --
+ "early_loss":   (0.00,   0.08,   "pert",      0.03),   # S13 infant mortality
+ "derate_frac":  (0.30,   0.90,   "pert",      0.60),   # S14 cycle throttling
+ # -- fleet heterogeneity --
+ "life_cv":      (0.08,   0.30,   "pert",      0.18),   # S6 lognormal CV
  # -- degradation --
  "E_A":          (25.0,  45.0,    "normal",   32.1, 4.0),
  "a_d1":         (1.5e-5, 3.0e-5, "uniform",  None),
@@ -336,18 +379,34 @@ BANDS = {
 # E_A = 3860.7 * 8.314 / 1000 = 32.1 kJ/mol, so the median run reproduces it.
 
 PARAM_ORDER = {          # name -> column index in the unit hypercube
- "p": 0, "q": 1, "T_offset": 2,
- # columns 3-14 are w[12]
- "defect_2018": 15, "defect_2036": 16, "y_mid": 17,
- "soh_retire": 18, "soh_eol_keep": 19, "soh_eol_tel": 20,
- "T_tel": 21, "SOC_tel": 22, "DOD_tel": 23,
- # columns 24-25 are the fork stick-breaking pair
- "collection": 26, "E_A": 27, "a_d1": 28,
+ "p": 0, "q": 1, "p_jitter_sd": 2,
+ "T_offset": 3, "w_shared": 4, "w_spread": 5, "warming_rate": 6,
+ "defect_2018": 7, "defect_2036": 8, "y_mid": 9,
+ "soh_retire18": 10, "soh_retire36": 11,
+ "soh_eol_keep": 12, "soh_eol_tel": 13,
+ "T_tel": 14, "SOC_tel": 15, "DOD_tel": 16,
+ "N_tel_base": 17, "N_tel_growth": 18, "refurb_gain": 19,
+ "divert_mid": 20,
+ # columns 21-22 are the fork stick-breaking pair
+ "collection": 23, "coll_mult_keep": 24, "coll_mult_divert": 25,
+ "early_loss": 26, "derate_frac": 27, "life_cv": 28,
+ "E_A": 29, "a_d1": 30,
 }
 
-W_COLS     = list(range(3, 15))    # 12 independent monthly positions
-FORK_COLS  = (24, 25)
+FORK_COLS  = (21, 22)
 FORK_ALPHA = (1.5, 3.0, 5.5)       # divert / keep / direct -> .15 / .30 / .55
+
+# ── copula couplings (S8, S10) ────────────────────────────────────────
+# Row-wise conditional Gaussian copula: z2' = rho*z1 + sqrt(1-rho^2)*z2.
+# Deterministic per row, so it preserves BOTH the LHS stratification of the
+# driving column AND the Saltelli A/B/AB structure — unlike rank-reordering
+# (Iman-Conover), which would silently invalidate the Sobol design.
+COPULAS = (
+    # (driver, dependent, rho, why)
+    ("p", "q", 0.45, "an import boom is disproportionately a residential boom"),
+    ("collection", "divert_u", 0.55,
+     "functioning reverse logistics both collects and diverts"),
+)
 
 
 # ── 6. DEFECTION -> DUTY CYCLE MAPPING ────────────────────────────────
@@ -380,7 +439,7 @@ def share_curve(years, pts):
 
 
 # structural invariants (cheap, pure — kept ungated as import-time sanity)
-assert len(PARAM_ORDER) + len(W_COLS) + len(FORK_COLS) == N_DIM
+assert len(PARAM_ORDER) + len(FORK_COLS) == N_DIM
 assert set(PARAM_ORDER) == set(BANDS)
 
 if RUN:
@@ -510,7 +569,8 @@ def stress_DOD(dod, T_K, a_d1, a_d2, T_ref=None):
 
 
 def annual_damage(T_K, soc, dod, n_daily, a_T1, a_T2, a_s1, a_s2,
-                  a_d1, a_d2, a_t, T_ref=None, soc_ref=None):
+                  a_d1, a_d2, a_t, T_ref=None, soc_ref=None,
+                  derate_frac=None):
     """Damage accumulated in one year.
 
     T_K      : (12,) or (n, 12)  cell temperature in Kelvin
@@ -534,6 +594,14 @@ def annual_damage(T_K, soc, dod, n_daily, a_T1, a_T2, a_s1, a_s2,
     common   = S_T * S_SOC
     calendar = col(a_t) * MINUTES_IN_MONTH * common           # a_t is per MINUTE
     cycle    = n_c * DAYS_IN_MONTH * common * S_DOD
+
+    # S14 — BMS derating. Throttling reduces CURRENT, not temperature: the cell
+    # still sits hot and still ages on the shelf, it just cycles less while it
+    # does. So the multiplier lands on the cycle term only. Clamping T_K here
+    # instead would understate calendar damage and be wrong physics.
+    if derate_frac is not None:
+        hot   = T_K > (BMS_T + 273.15)
+        cycle = cycle * np.where(hot, col(derate_frac), 1.0)
 
     D = (calendar + cycle).sum(axis=1)
     return D[0] if D.shape[0] == 1 and np.ndim(soc) == 0 else D
@@ -795,11 +863,6 @@ if RUN:
 N_YEARS   = HORIZON_END - HORIZON_START + 1          # bins, 2018..HORIZON_END
 YEAR_AXIS = np.arange(HORIZON_START, HORIZON_END + 1)
 
-# Telecom cycling rate. NOT sampled — hardcoded pending a source (known
-# simplification). Tower backup discharges most days but shallowly.
-N_TEL = 0.5
-
-
 def _deposit(W, mass, arrival, run_idx):
     """Scatter `mass` into calendar-year bins at fractional `arrival`.
 
@@ -826,63 +889,124 @@ def _deposit(W, mass, arrival, run_idx):
     return over, furthest
 
 
+# S6 — fleet heterogeneity. Within one cohort, packs do NOT all die in the same
+# year: installers, enclosures, siting and usage differ. Damage is smeared with
+# a lognormal of median D and coefficient of variation `life_cv`, evaluated at
+# N_SMEAR equal-weight midpoint quantiles. Weights sum to 1, so mass is
+# conserved exactly and the closed form survives.
+N_SMEAR = 7
+_SMEAR_Q = (np.arange(N_SMEAR) + 0.5) / N_SMEAR
+_SMEAR_Z = norm.ppf(_SMEAR_Q)                       # (N_SMEAR,)
+
+# S9 — per-year roughness on the envelope path. A run's position p is a single
+# coherent draw, but real customs discrepancy is not perfectly persistent from
+# year to year. Deterministic function of p (frac of p*prime), so it varies
+# across runs and years while keeping the Saltelli design valid.
+_JIT_PRIMES = np.array([7, 11, 13, 17, 19, 23, 29, 31, 37, 41,
+                        43, 47, 53, 59, 61, 67, 71, 73, 79], dtype=float)
+
+TEL_GATE_LO = 0.68      # S-gate: telecom rejects below this SOH
+TEL_GATE_HI = 0.72      # ...and accepts fully above this (soft ramp between)
+
+
 def run_batch(P, check_mass=True):
     """P: dict of (n,) arrays from transform().  Returns (n, N_YEARS) tonnes."""
     n = len(P["p"])
     run_idx = np.arange(n)
     W = np.zeros((n, N_YEARS))
 
-    # ── physics track ────────────────────────────────────────────────
-    # 12 INDEPENDENT monthly positions partially cancel in the annual sum, so
-    # D_annual varies less across runs than a single coupled draw would give
-    # (band somewhat narrower; known simplification).
-    T_cell = (MONTHLY_T_LOW
-              + P["w"] * (MONTHLY_T_HIGH - MONTHLY_T_LOW)
-              + P["T_offset"][:, None] + 273.15)                  # (n, 12)
-
     kw = dict(a_T1=COEFF["a_T1"], a_s1=COEFF["a_s1"], a_s2=COEFF["a_s2"],
               a_d2=COEFF["a_d2"], a_t=COEFF["a_t"],
               a_T2=P["a_T2"], a_d1=P["a_d1"])
 
-    # telecom: flat setpoint, all 12 months (active thermal management -> no
-    # ambient profile, no seasonal amplitude).
-    D_tel = annual_damage(np.repeat(P["T_tel"][:, None] + 273.15, 12, axis=1),
-                          P["SOC_tel"], P["DOD_tel"], N_TEL, **kw)
-    L_tel = years_between(P["soh_retire"], P["soh_eol_tel"], D_tel)
+    # base cell temperature from the shared climate position (S11)
+    T_base = (MONTHLY_T_LOW
+              + P["w"] * (MONTHLY_T_HIGH - MONTHLY_T_LOW)
+              + P["T_offset"][:, None])                          # (n, 12) degC
 
-    # ── mass track ───────────────────────────────────────────────────
-    total = total_low + P["p"][:, None] * (total_high - total_low)   # (n, 19)
+    # ── mass track, with S9 per-year jitter on the envelope path ─────
+    _jit = 2.0 * (np.modf(P["p"][:, None] * _JIT_PRIMES[None, :])[0] - 0.5)
+    p_y   = np.clip(P["p"][:, None] + P["p_jitter_sd"][:, None] * _jit, 0.0, 1.0)
+    total = total_low + p_y * (total_high - total_low)              # (n, 19)
     share = share_low + P["q"][:, None] * (share_high - share_low)
-    M     = total * share                                            # tonnes
+    M     = total * share                                           # tonnes
 
-    # ── per-cohort loop ──────────────────────────────────────────────
+    # lognormal smear parameters (S6)
+    sig   = np.sqrt(np.log(1.0 + P["life_cv"] ** 2))                # (n,)
+    _mult = np.exp(sig[:, None] * _SMEAR_Z[None, :])                # (n, K)
+
     lost = 0.0
     furthest = float(HORIZON_START)
     for j, y in enumerate(COHORT_YEARS):
-        d = defect_frac(float(y), P["defect_2018"], P["defect_2036"], P["y_mid"])
+        yf = float(y)
+        d  = defect_frac(yf, P["defect_2018"], P["defect_2036"], P["y_mid"])
 
         n_daily = np.minimum(DEFECT_MAP["n_base"] + DEFECT_MAP["n_slope"] * d,
                              DEFECT_MAP["n_cap"])
         dod     = DEFECT_MAP["dod_base"] + DEFECT_MAP["dod_slope"] * d
         soc     = DEFECT_MAP["soc_base"] + DEFECT_MAP["soc_slope"] * d
 
-        D_res  = annual_damage(T_cell, soc, dod, n_daily, **kw)
-        L_res  = years_between(1.0, P["soh_retire"],   D_res)
-        L_keep = years_between(1.0, P["soh_eol_keep"], D_res)
+        # S5 — warming applied at install year. Conservative: a pack also warms
+        # during its service life, which this does not credit.
+        dT     = P["warming_rate"] * (yf - HORIZON_START) / 10.0
+        T_cell = T_base + dT[:, None] + 273.15
 
-        m = M[:, j] * P["collection"]
-        for key, arr in (("direct", y + L_res),
-                         ("keep",   y + L_keep),
-                         ("divert", y + L_res + L_tel)):
-            o, f = _deposit(W, m * P[key], arr, run_idx)
-            lost += o
-            furthest = max(furthest, f)
+        D_res = annual_damage(T_cell, soc, dod, n_daily,
+                              derate_frac=P["derate_frac"], **kw)
+
+        # S3 — retirement threshold drifts across cohorts
+        frac_y = (yf - 2018.0) / (2036.0 - 2018.0)
+        soh_ret = P["soh_retire18"] + frac_y * (P["soh_retire36"]
+                                                - P["soh_retire18"])
+
+        # S4 — telecom duty grows as networks build out
+        n_tel  = P["N_tel_base"] * (1.0 + P["N_tel_growth"] * frac_y)
+        D_tel  = annual_damage(
+            np.repeat(P["T_tel"][:, None] + 273.15, 12, axis=1),
+            P["SOC_tel"], P["DOD_tel"], n_tel, **kw)
+
+        # refurbishment re-grades the pack at transfer, and scraps the modules
+        # it replaces — that mass leaves the divert stream immediately.
+        soh_tel0 = np.minimum(soh_ret + P["refurb_gain"], 0.95)
+        L_tel    = years_between(soh_tel0, P["soh_eol_tel"], D_tel)
+
+        # S2 — diversion ramps in with the second-life market
+        ramp = 1.0 / (1.0 + np.exp(-0.8 * (yf - P["divert_mid"])))
+        # telecom feasibility gate, soft between TEL_GATE_LO and TEL_GATE_HI
+        elig = np.clip((soh_tel0 - TEL_GATE_LO) / (TEL_GATE_HI - TEL_GATE_LO),
+                       0.0, 1.0)
+
+        div_ok   = P["divert"] * ramp * elig
+        div_send = div_ok * (1.0 - P["refurb_gain"])
+        div_drop = div_ok * P["refurb_gain"]            # scrapped at transfer
+        keep_f   = P["keep"]
+        direct_f = 1.0 - div_send - div_drop - keep_f   # absorbs rejected mass
+
+        # S13 — infant mortality / theft / early failure, scrapped almost at once
+        surv = 1.0 - P["early_loss"]
+        m    = M[:, j]
+        o, f = _deposit(W, m * P["early_loss"], np.full(n, yf + 1.0), run_idx)
+        lost += o
+        furthest = max(furthest, f)
+
+        # S6 — smear every residential-clock stream over the lognormal
+        for k in range(N_SMEAR):
+            Dk     = D_res * _mult[:, k]
+            L_res  = years_between(1.0, soh_ret,            Dk)
+            L_keep = years_between(1.0, P["soh_eol_keep"],  Dk)
+            wk     = surv / N_SMEAR
+            for frac_arr, arr in ((direct_f + div_drop, y + L_res),
+                                  (keep_f,              y + L_keep),
+                                  (div_send,            y + L_res + L_tel)):
+                o, f = _deposit(W, m * frac_arr * wk, arr, run_idx)
+                lost += o
+                furthest = max(furthest, f)
 
     # ── the one assertion that matters (spec §7 #10) ─────────────────
     # The model only decides WHEN a tonne becomes waste, never how much. Any
     # leak is a bug — this catches horizon truncation and fork inconsistency.
     if check_mass:
-        expected = (M.sum(axis=1) * P["collection"]).sum()
+        expected = M.sum(axis=1).sum()
         got      = W.sum()
         rel      = abs(got - expected) / expected
         assert rel < 1e-9, (
@@ -904,7 +1028,7 @@ if RUN:
     print("  [2] mass conserved  PASS")
 
     _peak = YEAR_AXIS[np.argmax(np.median(_W, axis=0))]
-    _Lres = years_between(1.0, _P["soh_retire"],
+    _Lres = years_between(1.0, _P["soh_retire18"],
                           annual_damage(
                               MONTHLY_T_LOW + _P["w"] * (MONTHLY_T_HIGH - MONTHLY_T_LOW)
                               + _P["T_offset"][:, None] + 273.15,
@@ -915,7 +1039,7 @@ if RUN:
     print(f"\n  residential life to retire : "
           f"{np.percentile(_Lres, [10, 50, 90]).round(1)} yr")
     print(f"  median peak year           : {_peak}")
-    print(f"  total waste (64 runs, med) : {np.median(_W.sum(axis=1)) / 1e3:,.0f} kt")
+    print(f"  arisings (64 runs, med)    : {np.median(_W.sum(axis=1)) / 1e3:,.0f} kt")
     print("Cell 6 OK")
 
 # %% [markdown]
@@ -929,62 +1053,96 @@ if RUN:
 if RUN:
     U = qmc.LatinHypercube(d=N_DIM, seed=SEED).random(n=N_RUNS)
     P = transform(U)
-    W = run_batch(P)
 
-    save(pd.DataFrame(W, columns=YEAR_AXIS.astype(str)), "07_montecarlo_raw")
+    # W_arisings is every tonne reaching end of life. Collection is a policy
+    # lever applied here, not inside the kernel, so the uncollected stream
+    # (the burden the thesis is about) stays visible.
+    W_arisings    = run_batch(P)
+    W_collected   = W_arisings * P["collection"][:, None]
+    W_uncollected = W_arisings - W_collected
+
+    save(pd.DataFrame(W_arisings, columns=YEAR_AXIS.astype(str)), "07_montecarlo_raw")
     save(pd.DataFrame({k: v for k, v in P.items() if v.ndim == 1}), "07_draws")
 
     print(f"  {N_RUNS} runs x {N_YEARS} years")
-    print(f"  total waste  P10 {np.percentile(W.sum(1), 10)/1e3:,.0f} kt   "
-          f"P50 {np.percentile(W.sum(1), 50)/1e3:,.0f} kt   "
-          f"P90 {np.percentile(W.sum(1), 90)/1e3:,.0f} kt")
+    for _lab, _A in (("arisings   ", W_arisings), ("collected  ", W_collected),
+                     ("uncollected", W_uncollected)):
+        print(f"  {_lab}  P10 {np.percentile(_A.sum(1), 10)/1e3:,.0f} kt   "
+              f"P50 {np.percentile(_A.sum(1), 50)/1e3:,.0f} kt   "
+              f"P90 {np.percentile(_A.sum(1), 90)/1e3:,.0f} kt")
 
-    # convergence: LHS vs plain random at matched N
+    # convergence: LHS vs plain random at matched N.
+    # spec §14 #4 — each ladder point is REPEATED over N_REP independent seeds.
+    # One seed per point gives independent designs, not a nested sequence, so
+    # the point-to-point wobble is seed scatter and reads as false drift.
+    # LHS's advantage shows as a SMALLER SPREAD across seeds at fixed N, not a
+    # lower mean — so the spread is what gets plotted and tested.
     LADDER = [512, 1024, 2048, 4096]
+    N_REP  = 5
     conv = {}
     for meth in ("lhs", "random"):
         for n in LADDER:
-            if meth == "lhs":
-                Un = qmc.LatinHypercube(d=N_DIM, seed=SEED + n).random(n=n)
-            else:
-                Un = np.random.default_rng(SEED + n).random((n, N_DIM))
-            Wn = run_batch(transform(Un), check_mass=False)
-            p10, p90 = np.percentile(Wn, [10, 90], axis=0)
-            conv[(meth, n)] = dict(width=(p90 - p10).sum() / 1e3,
+            widths, p90s = [], []
+            for rep_i in range(N_REP):
+                sd = SEED + 1000 * rep_i
+                if meth == "lhs":
+                    Un = qmc.LatinHypercube(d=N_DIM, seed=sd).random(n=n)
+                else:
+                    Un = np.random.default_rng(sd).random((n, N_DIM))
+                Wn = run_batch(transform(Un), check_mass=False)
+                q10, q90 = np.percentile(Wn, [10, 90], axis=0)
+                widths.append((q90 - q10).sum() / 1e3)
+                p90s.append(q90)
+            conv[(meth, n)] = dict(mean=float(np.mean(widths)),
+                                   sd=float(np.std(widths)),
                                    peak=YEAR_AXIS[np.argmax(np.median(Wn, 0))],
-                                   p90=p90)
+                                   p90=np.mean(p90s, axis=0))
 
-    print(f"\n  {'N':>6}  {'LHS band width':>16}  {'random':>10}  {'LHS peak':>9}")
+    print(f"\n  {'N':>6}  {'LHS mean +/- sd':>24}  {'random mean +/- sd':>24}")
     for n in LADDER:
-        print(f"  {n:6d}  {conv[('lhs', n)]['width']:14,.0f} kt  "
-              f"{conv[('random', n)]['width']:8,.0f} kt  "
-              f"{conv[('lhs', n)]['peak']:9d}")
+        _l, _r = conv[("lhs", n)], conv[("random", n)]
+        print(f"  {n:6d}  {_l['mean']:>14,.0f} +/-{_l['sd']:>6,.1f} kt  "
+              f"{_r['mean']:>14,.0f} +/-{_r['sd']:>6,.1f} kt")
 
-    drift = abs(conv[("lhs", 4096)]["width"] - conv[("lhs", 2048)]["width"]) \
-            / conv[("lhs", 2048)]["width"]
-    print(f"\n  2048 -> 4096 drift in band width: {drift:.1%}")
-    print("  converged at N = 2048" if drift <= 0.02
-          else "  >>> not converged — raise N_RUNS <<<")
+    drift = abs(conv[("lhs", 4096)]["mean"] - conv[("lhs", 2048)]["mean"]) \
+            / conv[("lhs", 2048)]["mean"]
+    noise = conv[("lhs", 2048)]["sd"] / conv[("lhs", 2048)]["mean"]
+    print(f"\n  2048 -> 4096 drift in mean band width: {drift:.1%}")
+    print(f"  seed scatter at N=2048 (1 sd)        : {noise:.1%}")
+    if drift <= noise:
+        print("  drift sits inside seed scatter — consistent with convergence")
+    elif drift <= 0.02:
+        print("  converged at N = 2048")
+    else:
+        print("  >>> not converged — raise N_RUNS <<<")
+    _lhs_sd = float(np.mean([conv[("lhs", n)]["sd"] for n in LADDER]))
+    _rnd_sd = float(np.mean([conv[("random", n)]["sd"] for n in LADDER]))
+    print(f"  mean seed scatter: LHS {_lhs_sd:,.1f} kt vs random {_rnd_sd:,.1f} kt"
+          f"  ({_rnd_sd / _lhs_sd:.1f}x)")
 
     fig, ax = plt.subplots(1, 3, figsize=(16, 4.6))
-    p10, p50, p90 = np.percentile(W, [10, 50, 90], axis=0)
+    p10, p50, p90 = np.percentile(W_arisings, [10, 50, 90], axis=0)
     ax[0].fill_between(YEAR_AXIS, p10 / 1e3, p90 / 1e3, color="#2a78d6",
                        alpha=0.25, label="P10-P90")
     ax[0].plot(YEAR_AXIS, p50 / 1e3, c="#2a78d6", lw=2, label="P50")
     ax[0].axvline(2036, c="#888780", ls=":", lw=1)
+    ax[0].axvspan(2060, 2070, color="#888780", alpha=0.12, zorder=0)
     ax[0].set_xlim(HORIZON_START, 2070)
     ax[0].set_ylabel("kt/yr")
-    ax[0].set_title(f"End-of-life waste wave  (N={N_RUNS}, LHS)")
+    ax[0].set_title(f"EOL arisings, 2018-2036 cohorts  (N={N_RUNS}, LHS)")
     ax[0].legend(fontsize=8)
     ax[0].grid(alpha=0.3)
 
     for meth, c, mk in (("lhs", "#2a78d6", "o-"), ("random", "#eb6834", "s--")):
-        ax[1].plot(LADDER, [conv[(meth, n)]["width"] for n in LADDER], mk, c=c,
-                   lw=2, ms=5, label=meth)
+        _m = np.array([conv[(meth, n)]["mean"] for n in LADDER])
+        _sd = np.array([conv[(meth, n)]["sd"] for n in LADDER])
+        ax[1].plot(LADDER, _m, mk, c=c, lw=2, ms=5,
+                   label=f"{meth} (mean of {N_REP})")
+        ax[1].fill_between(LADDER, _m - _sd, _m + _sd, color=c, alpha=0.18)
     ax[1].set_xscale("log", base=2)
     ax[1].set_xlabel("N runs")
     ax[1].set_ylabel("summed P10-P90 width, kt")
-    ax[1].set_title("Convergence — LHS vs random")
+    ax[1].set_title(f"Convergence — mean +/- 1 sd over {N_REP} seeds")
     ax[1].legend(fontsize=8)
     ax[1].grid(alpha=0.3, which="both")
 
@@ -1010,22 +1168,28 @@ if RUN:
 
 # %%
 if RUN:
-    p10, p25, p50, p75, p90 = np.percentile(W, [10, 25, 50, 75, 90], axis=0)
+    p10, p25, p50, p75, p90 = np.percentile(W_arisings, [10, 25, 50, 75, 90], axis=0)
     results = pd.DataFrame({"year": YEAR_AXIS, "p10": p10, "p25": p25,
                             "p50": p50, "p75": p75, "p90": p90})
     save(results, "08_results")
 
-    peak_year = YEAR_AXIS[np.argmax(W, axis=1)]            # per run
-    peak_mass = W.max(axis=1)
-    cum       = W.sum(axis=1)
-    cum_2040  = W[:, YEAR_AXIS <= 2040].sum(axis=1)
-    cum_2050  = W[:, YEAR_AXIS <= 2050].sum(axis=1)
+    peak_year = YEAR_AXIS[np.argmax(W_arisings, axis=1)]            # per run
+    peak_mass = W_arisings.max(axis=1)
+    cum       = W_arisings.sum(axis=1)
+    cum_2040  = W_arisings[:, YEAR_AXIS <= 2040].sum(axis=1)
+    cum_2050  = W_arisings[:, YEAR_AXIS <= 2050].sum(axis=1)
 
-    rows = [("peak year",              peak_year,      "{:.0f}"),
-            ("peak annual waste, kt",  peak_mass/1e3,  "{:,.0f}"),
-            ("cumulative to 2040, kt", cum_2040/1e3,   "{:,.0f}"),
-            ("cumulative to 2050, kt", cum_2050/1e3,   "{:,.0f}"),
-            ("cumulative total, kt",   cum/1e3,        "{:,.0f}")]
+    # the uncollected stream IS the burden — report it alongside arisings
+    cum_coll = W_collected.sum(axis=1)
+    cum_unco = W_uncollected.sum(axis=1)
+
+    rows = [("peak year",                peak_year,     "{:.0f}"),
+            ("peak annual arisings, kt", peak_mass/1e3, "{:,.0f}"),
+            ("arisings to 2040, kt",     cum_2040/1e3,  "{:,.0f}"),
+            ("arisings to 2050, kt",     cum_2050/1e3,  "{:,.0f}"),
+            ("arisings total, kt",       cum/1e3,       "{:,.0f}"),
+            ("collected total, kt",      cum_coll/1e3,  "{:,.0f}"),
+            ("uncollected total, kt",    cum_unco/1e3,  "{:,.0f}")]
 
     summary = pd.DataFrame(
         [dict(metric=lab,
@@ -1051,9 +1215,19 @@ if RUN:
     ax[0, 0].plot(YEAR_AXIS, p50/1e3, c="#2a78d6", lw=1, ls="--", alpha=0.7,
                   label="P50 (orientation only)")
     ax[0, 0].axvline(2036, c="#888780", ls=":", lw=1)
+    ax[0, 0].text(2036.4, 0.97, "last import cohort", fontsize=7,
+                  color="#888780", rotation=90, va="top",
+                  transform=ax[0, 0].get_xaxis_transform())
+    # the decay to zero is where the INPUT DATA ends, not where waste ends
+    ax[0, 0].axvspan(2060, 2070, color="#888780", alpha=0.12, zorder=0)
+    ax[0, 0].text(2065, 0.55, "tail is a data-horizon artifact,"
+                  " not a forecast",
+                  fontsize=6.5, color="#6a6862", ha="center", va="center",
+                  transform=ax[0, 0].get_xaxis_transform())
     ax[0, 0].set_xlim(HORIZON_START, 2070)
     ax[0, 0].set_ylabel("kt/yr")
-    ax[0, 0].set_title("Residential LFP end-of-life waste wave")
+    ax[0, 0].set_title("Residential LFP EOL arisings — 2018-2036 import "
+                       "cohorts only")
     ax[0, 0].legend(fontsize=8)
     ax[0, 0].grid(alpha=0.3)
 
@@ -1078,14 +1252,19 @@ if RUN:
     ax[1, 0].set_title("Timing uncertainty")
     ax[1, 0].grid(alpha=0.3)
 
-    c10, c50, c90 = [np.percentile(np.cumsum(W, axis=1), q, axis=0)
+    c10, c50, c90 = [np.percentile(np.cumsum(W_arisings, axis=1), q, axis=0)
+                     for q in (10, 50, 90)]
+    k10, k50, k90 = [np.percentile(np.cumsum(W_collected, axis=1), q, axis=0)
                      for q in (10, 50, 90)]
     ax[1, 1].fill_between(YEAR_AXIS, c10/1e3, c90/1e3, color="#1baf7a",
-                          alpha=0.25, label="P10-P90")
-    ax[1, 1].plot(YEAR_AXIS, c50/1e3, c="#1baf7a", lw=1, ls="--", alpha=0.7)
+                          alpha=0.25, label="arisings P10-P90")
+    ax[1, 1].plot(YEAR_AXIS, c50/1e3, c="#1baf7a", lw=1.4, ls="--", alpha=0.85)
+    ax[1, 1].fill_between(YEAR_AXIS, k10/1e3, k90/1e3, color="#eb6834",
+                          alpha=0.30, label="collected P10-P90")
+    ax[1, 1].plot(YEAR_AXIS, k50/1e3, c="#eb6834", lw=1.4, ls="--", alpha=0.85)
     ax[1, 1].set_xlim(HORIZON_START, 2070)
     ax[1, 1].set_ylabel("cumulative kt")
-    ax[1, 1].set_title("Cumulative end-of-life mass")
+    ax[1, 1].set_title("Cumulative EOL mass — the gap is uncollected")
     ax[1, 1].legend(fontsize=8)
     ax[1, 1].grid(alpha=0.3)
 
@@ -1111,39 +1290,41 @@ if RUN:
         _sample = saltelli.sample
     from SALib.analyze import sobol as sobol_analyze
 
-    N_SOBOL = 1024                         # power of two — required
+    N_SOBOL = 4096                         # power of two — required
 
     NAMES = [None] * N_DIM
     for nm, col in PARAM_ORDER.items():
         NAMES[col] = nm
-    for i, col in enumerate(W_COLS):
-        NAMES[col] = f"w_{MONTH_LABELS[i]}"
     NAMES[FORK_COLS[0]] = "fork_divert"
     NAMES[FORK_COLS[1]] = "fork_keep"
 
     problem = {"num_vars": N_DIM, "names": NAMES, "bounds": [[0.0, 1.0]] * N_DIM}
 
-    X = _sample(problem, N_SOBOL, calc_second_order=False)
+    # reproducibility: SALib randomly scrambles the Sobol sequence unless
+    # seeded, which made this the only non-reproducible cell in an
+    # otherwise fixed-seed pipeline.
+    X = _sample(problem, N_SOBOL, calc_second_order=False, seed=SEED)
     print(f"  Saltelli design: {X.shape[0]:,} runs x {N_DIM} dims")
 
     # compute the batch ONCE; derive both scalars from it (Plan D-7)
+    # spec §14 #3 — run_batch now returns ARISINGS, so `collection` no longer
+    # multiplies the output and cannot rank as a tautological top driver. It
+    # stays in the design as a null control: its S1/ST should read ~0.
     W_sobol = run_batch(transform(X), check_mass=False)
     Y      = W_sobol[:, YEAR_AXIS <= 2050].sum(axis=1)       # magnitude
     peak_y = YEAR_AXIS[np.argmax(W_sobol, axis=1)]           # timing
 
+    # seed the bootstrap too — otherwise S1/ST are reproducible but the
+    # confidence intervals reported beside them are not.
     Si = sobol_analyze.analyze(problem, Y, calc_second_order=False,
-                               print_to_console=False)
+                               print_to_console=False, seed=SEED)
 
     sob = pd.DataFrame({"param": NAMES, "S1": Si["S1"], "S1_conf": Si["S1_conf"],
                         "ST": Si["ST"], "ST_conf": Si["ST_conf"]})
     save(sob, "09_sobol")
 
-    is_w = sob.param.str.startswith("w_")
     grp  = pd.concat([
-        sob.loc[~is_w, ["param", "S1", "ST"]],
-        pd.DataFrame([{"param": "w_temperature (12)",
-                       "S1": sob.loc[is_w, "S1"].sum(),
-                       "ST": sob.loc[is_w, "ST"].sum()}])
+        sob[["param", "S1", "ST"]],
     ]).sort_values("ST", ascending=False).reset_index(drop=True)
     save(grp, "09_sobol_grouped")
 
@@ -1152,11 +1333,30 @@ if RUN:
         ratio = r.ST / r.S1 if r.S1 > 1e-4 else np.inf
         print(f"  {r.param:24} {r.S1:8.3f} {r.ST:8.3f}   "
               f"{'--' if np.isinf(ratio) else f'{ratio:.1f}x'}")
-    print(f"\n  sum S1 = {grp.S1.sum():.3f}   (well below 1 = strong interactions)")
+    print(f"\n  sum S1 = {grp.S1.sum():.3f}   (gap from 1 = interaction share)")
     print(f"  sum ST = {grp.ST.sum():.3f}")
 
     top = grp.head(12).iloc[::-1]
-    fig, ax = plt.subplots(1, 2, figsize=(14, 5.5))
+    # timing scalar gets its own full S1/ST decomposition, same as magnitude
+    Si_t = sobol_analyze.analyze(problem, peak_y.astype(float),
+                                 calc_second_order=False, print_to_console=False,
+                                 seed=SEED)
+    sob_t = pd.DataFrame({"param": NAMES, "S1": Si_t["S1"],
+                          "S1_conf": Si_t["S1_conf"], "ST": Si_t["ST"],
+                          "ST_conf": Si_t["ST_conf"]})
+    save(sob_t, "09_sobol_timing")
+
+    grp_t = pd.concat([
+        sob_t[["param", "S1", "ST"]],
+    ]).sort_values("ST", ascending=False).reset_index(drop=True)
+
+    print(chr(10) + "  TIMING - peak year")
+    print(f"  {'parameter':24} {'S1':>8} {'ST':>8}")
+    for _, r in grp_t.head(8).iterrows():
+        print(f"  {r.param:24} {r.S1:8.3f} {r.ST:8.3f}")
+    print(f"  sum S1 = {grp_t.S1.sum():.3f}   sum ST = {grp_t.ST.sum():.3f}")
+
+    fig, ax = plt.subplots(1, 3, figsize=(19, 5.5))
     yy = np.arange(len(top))
     ax[0].barh(yy + 0.20, top.ST, height=0.38, color="#eb6834", label="ST (total)")
     ax[0].barh(yy - 0.20, top.S1, height=0.38, color="#2a78d6",
@@ -1168,26 +1368,48 @@ if RUN:
     ax[0].legend(fontsize=8)
     ax[0].grid(alpha=0.3, axis="x")
 
-    Si_t = sobol_analyze.analyze(problem, peak_y.astype(float),
-                                 calc_second_order=False, print_to_console=False)
+    top_t = grp_t.head(12).iloc[::-1]
+    yy_t = np.arange(len(top_t))
+    ax[1].barh(yy_t + 0.20, top_t.ST, height=0.38, color="#eb6834",
+               label="ST (total)")
+    ax[1].barh(yy_t - 0.20, top_t.S1, height=0.38, color="#2a78d6",
+               label="S1 (first order)")
+    ax[1].set_yticks(yy_t)
+    ax[1].set_yticklabels(top_t.param, fontsize=9)
+    ax[1].set_xlabel("Sobol index")
+    ax[1].set_title(f"Sensitivity — peak year  (N={X.shape[0]:,})")
+    ax[1].legend(fontsize=8)
+    ax[1].grid(alpha=0.3, axis="x")
+
     tim = pd.DataFrame({"param": NAMES, "ST_time": Si_t["ST"], "ST_mass": Si["ST"]})
     tim = pd.concat([
-        tim.loc[~is_w.values],
-        pd.DataFrame([{"param": "w_temperature (12)",
-                       "ST_time": tim.loc[is_w.values, "ST_time"].sum(),
-                       "ST_mass": tim.loc[is_w.values, "ST_mass"].sum()}])])
+        tim,
+    ])
 
-    ax[1].scatter(tim.ST_mass, tim.ST_time, s=45, c="#2a78d6")
-    for _, r in tim.iterrows():
-        if max(r.ST_mass, r.ST_time) > 0.03:
-            ax[1].annotate(r.param, (r.ST_mass, r.ST_time), fontsize=7,
-                           xytext=(4, 4), textcoords="offset points")
-    lim = max(tim.ST_mass.max(), tim.ST_time.max()) * 1.15
-    ax[1].plot([0, lim], [0, lim], ls=":", c="#888780", lw=1)
-    ax[1].set_xlabel("ST on cumulative mass")
-    ax[1].set_ylabel("ST on peak year")
-    ax[1].set_title("Magnitude drivers vs timing drivers")
-    ax[1].grid(alpha=0.3)
+    # Only label drivers that clear the noise floor on at least one axis —
+    # the rest pile up at the origin and made the panel unreadable.
+    CUT = 0.05
+    big = tim[(tim.ST_mass > CUT) | (tim.ST_time > CUT)]
+    small = tim[~tim.index.isin(big.index)]
+    ax[2].scatter(small.ST_mass, small.ST_time, s=28, c="#b8b6b0",
+                  label=f"{len(small)} params below {CUT} on both")
+    ax[2].scatter(big.ST_mass, big.ST_time, s=70, c="#2a78d6", zorder=3)
+    for _, r in big.iterrows():
+        _dx, _dy = (-8, 8) if r.ST_mass > 0.4 else (7, 5)
+        ax[2].annotate(r.param, (r.ST_mass, r.ST_time), fontsize=8,
+                       xytext=(_dx, _dy), textcoords="offset points",
+                       ha="right" if r.ST_mass > 0.4 else "left")
+    lim = max(tim.ST_mass.max(), tim.ST_time.max()) * 1.18
+    ax[2].plot([0, lim], [0, lim], ls=":", c="#888780", lw=1)
+    ax[2].text(lim*0.60, lim*0.66, "equal influence", fontsize=7,
+               color="#888780", rotation=45, ha="center")
+    ax[2].set_xlim(-0.03, lim)
+    ax[2].set_ylim(-0.03, lim)
+    ax[2].set_xlabel("ST on cumulative mass")
+    ax[2].set_ylabel("ST on peak year")
+    ax[2].set_title("Magnitude drivers vs timing drivers")
+    ax[2].legend(fontsize=7, loc="upper center")
+    ax[2].grid(alpha=0.3)
 
     plt.tight_layout()
     savefig("09_sobol")
@@ -1196,17 +1418,14 @@ if RUN:
 
 # %% [markdown]
 # ## Cell 10 — export
-# CSVs, a run manifest (the reproducibility record), and a methods block ready to
-# paste into the paper.
+# Parquet only, plus the run manifest — the reproducibility record naming the seed,
+# bands and corrections behind a given set of parquets.
 
 # %%
 if RUN:
-    CSV_DIR = OUT_DIR / "csv"
-    CSV_DIR.mkdir(exist_ok=True)
     for pq in sorted(OUT_DIR.glob("*.parquet")):
         df = pd.read_parquet(pq)
-        df.to_csv(CSV_DIR / f"{pq.stem}.csv", index=False)
-        print(f"  {pq.stem:24} {df.shape[0]:>7,} x {df.shape[1]:<4} -> csv")
+        print(f"  {pq.stem:24} {df.shape[0]:>7,} x {df.shape[1]:<4}")
 
     manifest = {
         "project": "FORGE 2026 — residential LFP end-of-life waste wave, Pakistan",
@@ -1226,7 +1445,6 @@ if RUN:
                          "a_d1_published": 4.69e-4},
         "corrections": CORRECTIONS,
         "hardcoded_unsourced": {
-            "N_TEL": N_TEL,
             "defect_map_constants":
                 "n_base/n_slope/dod_base/dod_slope/soc_base/soc_slope",
             "CAL_DOD": CAL_DOD,
@@ -1256,7 +1474,7 @@ if RUN:
             "ambient plus a sampled thermal rise.",
             "Single-source degradation model, itself validated against another "
             "model's predictions rather than measured capacity fade.",
-            "Telecom cycling rate N_TEL is hardcoded, not sampled.",
+            "Cohort-limited horizon: imports stop at 2036 in the model, not in reality. The wave decaying to zero by 2080 is an artifact of where the input data ends, and the peak year is set by the terminal cohort retiring, not by market saturation.",
         ],
         "headline": {
             r["metric"]: {"p10": round(r["p10"], 1), "p50": round(r["p50"], 1),
@@ -1267,56 +1485,7 @@ if RUN:
     with open(OUT_DIR / "10_manifest.json", "w") as fh:
         json.dump(manifest, fh, indent=2, default=float)
 
-    METHODS = f"""
-METHODS BLOCK — paste into the paper
-
-Import volumes were represented as an envelope rather than a forecast. The
-lower boundary is Pakistan-reported customs data (an undercount floor) and the
-upper boundary is China GACC mirror data; published scenarios extend both to
-2036. Shape-preserving PCHIP interpolation was used rather than cubic splines,
-which ring across the 8.5x single-year jump between 2025 and 2026. A single
-position parameter p in [0,1], drawn once per run, selects a coherent path
-through the envelope; q does the same for residential share.
-
-Degradation follows Ketjoy et al. (Batteries 2025, 11(11), 429), recalibrated.
-The published coefficients were re-derived from that study's reported 10-year
-capacity retention at 25, 40 and 60 degC. Two corrections were required: the
-calendar-aging expression as printed is quadratic in time and was reduced to
-the linear form of the underlying Xu et al. model; and the DOD coefficient —
-fitted to shallow grid-firming duty, reproducing the source anchors at
-DOD ~ 0.06 — was re-scaled for residential deep cycling, from 4.69e-4 to
-{A_D1_CAL:.2e}, and sampled over a range rather than fixed. The recalibrated
-model reproduces the source anchors to within 7%, with the largest residual at
-40 degC.
-
-Cell temperature is monthly mean ambient plus a sampled thermal rise covering
-enclosure heating and self-heating. Ambient boundaries are the per-month
-maximum and minimum across seven cities with material rooftop adoption; Quetta
-was excluded as unrepresentative of the installed base. Because S(T) is convex,
-monthly resolution is retained throughout — an annual mean systematically
-understates aging.
-
-Cycling is driven by grid defection rather than load-shedding: with PV present
-the pack cycles daily whether or not the grid fails. A logistic defection
-trajectory between 2018 and 2036 sets cycling rate, depth of discharge and mean
-state of charge per cohort year, so early cohorts age under backup duty and
-later ones under defection duty.
-
-Uncertainty was propagated by Latin Hypercube sampling over {N_DIM} parameters
-at N = {N_RUNS}; convergence was verified against N = 4096 and against plain
-random sampling at matched N. Variance was decomposed by Sobol indices on a
-Saltelli design of {X.shape[0]:,} runs. Results are reported as a P10-P90 band
-without a central estimate. Mass is conserved to a relative error below 1e-9
-over a horizon extended to {HORIZON_END} so that long telecom second lives are
-not truncated.
-"""
-    (OUT_DIR / "10_methods.txt").write_text(METHODS.strip())
-
-    shutil.make_archive(str(OUT_DIR / "forge2026_bundle"), "zip",
-                        root_dir=OUT_DIR, base_dir=".")
 
     print(f"\n  manifest  -> {OUT_DIR / '10_manifest.json'}")
-    print(f"  methods   -> {OUT_DIR / '10_methods.txt'}")
     print(f"  figures   -> {FIG_DIR}")
-    print(f"  bundle    -> {OUT_DIR / 'forge2026_bundle.zip'}")
     print("Cell 10 OK — run complete")

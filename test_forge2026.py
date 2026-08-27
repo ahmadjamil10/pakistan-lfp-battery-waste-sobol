@@ -229,7 +229,10 @@ def test_mass_conserved():                                # §7 #10 (load-bearin
     expected = (fg.total_low + P["p"][:, None] * (fg.total_high - fg.total_low))
     expected = (expected * (fg.share_low + P["q"][:, None] *
                             (fg.share_high - fg.share_low))).sum(axis=1)
-    expected = (expected * P["collection"]).sum()
+    # run_batch returns ARISINGS (spec §14 #2) — collection is applied at
+    # analysis time, so every imported tonne must be conserved, not just the
+    # collected fraction.
+    expected = expected.sum()
     assert abs(W.sum() - expected) / expected < 1e-9
 
 
