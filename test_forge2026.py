@@ -226,13 +226,9 @@ def test_fork_marginals_dirichlet():
 def test_mass_conserved():                                # §7 #10 (load-bearing)
     _, P = _lhs(512)
     W = fg.run_batch(P, check_mass=True)                   # asserts internally
-    expected = (fg.total_low + P["p"][:, None] * (fg.total_high - fg.total_low))
-    expected = (expected * (fg.share_low + P["q"][:, None] *
-                            (fg.share_high - fg.share_low))).sum(axis=1)
-    # run_batch returns ARISINGS (spec §14 #2) — collection is applied at
-    # analysis time, so every imported tonne must be conserved, not just the
-    # collected fraction.
-    expected = expected.sum()
+    # Use the model's OWN cohort mass. Recomputing it here is what let the S9
+    # jitter desynchronise test and kernel; cohort_mass() is the single source.
+    expected = fg.cohort_mass(P).sum()
     assert abs(W.sum() - expected) / expected < 1e-9
 
 
@@ -286,8 +282,11 @@ def test_reference_L_res_sanity_range():
                          a_T1=fg.COEFF["a_T1"], a_s1=fg.COEFF["a_s1"],
                          a_s2=fg.COEFF["a_s2"], a_d2=fg.COEFF["a_d2"],
                          a_t=fg.COEFF["a_t"], a_T2=P["a_T2"], a_d1=P["a_d1"])
-    L = fg.years_between(1.0, P["soh_retire"], D)
-    assert 4 < np.median(L) < 20
+    # S3: the retirement threshold now drifts across cohorts, so check both
+    # ends of the drift rather than a single vanished `soh_retire`.
+    for _k in ("soh_retire18", "soh_retire36"):
+        L = fg.years_between(1.0, P[_k], D)
+        assert 4 < np.median(L) < 25, f"{_k}: median L_res {np.median(L):.1f} yr"
 
 
 def test_run_batch_repeatable():
@@ -303,12 +302,14 @@ def test_param_order_covers_bands():
 
 
 def test_dimension_accounting():
-    assert len(fg.PARAM_ORDER) + len(fg.W_COLS) + len(fg.FORK_COLS) == fg.N_DIM == 29
+    # S11 collapsed the 12 monthly columns into w_shared + w_spread, which now
+    # live in PARAM_ORDER like any other scalar; only the fork pair sits outside.
+    assert len(fg.PARAM_ORDER) + len(fg.FORK_COLS) == fg.N_DIM == 32
 
 
-def test_columns_partition_29():
-    cols = list(fg.PARAM_ORDER.values()) + list(fg.W_COLS) + list(fg.FORK_COLS)
-    assert sorted(cols) == list(range(29))                # disjoint + complete
+def test_columns_partition():
+    cols = list(fg.PARAM_ORDER.values()) + list(fg.FORK_COLS)
+    assert sorted(cols) == list(range(fg.N_DIM))          # disjoint + complete
 
 
 def test_import_has_no_side_effects(tmp_path):

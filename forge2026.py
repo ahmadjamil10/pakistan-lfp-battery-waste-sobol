@@ -74,7 +74,7 @@ import matplotlib.pyplot as plt
 # ══ RUN CONFIG ════════════════════════════════════════════════════════
 SEED          = 20260101
 N_RUNS        = 2048
-N_DIM         = 31            # 29 scalar + 2 fork  (S11 collapsed w[12] -> 2)
+N_DIM         = 32            # 30 scalar + 2 fork  (S11 collapsed w[12] -> 2)
 HORIZON_START = 2018
 HORIZON_END   = 2120          # spec §6.1: keep+telecom streams land in the 2080s-90s
                               # under favourable draws; 2070 truncates and breaks
@@ -178,36 +178,22 @@ def map_unit(u, spec):
 
 
 # ══ TRANSFORM ═════════════════════════════════════════════════════════
-# Reads BANDS / PARAM_ORDER / FORK_COLS / FORK_ALPHA / COPULAS / R_GAS from
+# Reads BANDS / PARAM_ORDER / FORK_COLS / FORK_ALPHA / Q_BETA / R_GAS from
 # Cell 3. Only *called* from Cell 6 onward, so notebook order is fine; on
 # import both this and Cell 3's names live in module scope before any call.
 
-def _copula_shift(u_driver, u_dep, rho):
-    """Row-wise conditional Gaussian copula (S8, S10).
-
-    Returns a new uniform for the dependent column, correlated with the driver
-    at Pearson-normal `rho`, marginal still exactly U(0,1). Deterministic per
-    row: no reordering, so LHS stratification and the Saltelli A/B/AB design
-    both survive.
-    """
-    z1 = norm.ppf(u_driver)
-    z2 = norm.ppf(u_dep)
-    return norm.cdf(rho * z1 + np.sqrt(1.0 - rho ** 2) * z2)
-
-
 def transform(U):
-    """(n, 31) unit hypercube  ->  dict of parameter arrays."""
+    """(n, 32) unit hypercube  ->  dict of parameter arrays."""
     U = np.atleast_2d(np.asarray(U, dtype=float))
     assert U.shape[1] == N_DIM, f"expected {N_DIM} columns, got {U.shape[1]}"
     U = np.clip(U, 1e-9, 1 - 1e-9)          # keep PPFs off the infinities
     P = {}
 
-    # --- S8: couple q to p BEFORE mapping, so the margin stays PERT/uniform
-    u_q = _copula_shift(U[:, PARAM_ORDER["p"]], U[:, PARAM_ORDER["q"]],
-                        COPULAS[0][2])
-
     for name, col in PARAM_ORDER.items():
-        P[name] = map_unit(u_q if name == "q" else U[:, col], BANDS[name])
+        P[name] = map_unit(U[:, col], BANDS[name])
+
+    # --- S8: q is DERIVED from p plus an independent residual (see Q_BETA)
+    P["q"] = Q_BETA * P["p"] + (1.0 - Q_BETA) * P["q_resid"]
 
     # --- S11: one shared climate position, months deviate around it.
     # Twelve independent draws partially cancelled in the annual sum; a shared
@@ -216,11 +202,9 @@ def transform(U):
     P["w"] = np.clip(P["w_shared"][:, None]
                      + P["w_spread"][:, None] * _dev[None, :], 0.0, 1.0)
 
-    # --- fork, with S10 coupling collection -> divert
+    # --- fork (S10 coupling dropped: it only created a phantom Sobol index)
     a1, a2, a3 = FORK_ALPHA
-    u_div = _copula_shift(U[:, PARAM_ORDER["collection"]],
-                          U[:, FORK_COLS[0]], COPULAS[1][2])
-    divert = beta.ppf(u_div, a1, a2 + a3)
+    divert = beta.ppf(U[:, FORK_COLS[0]], a1, a2 + a3)
     keep   = (1.0 - divert) * beta.ppf(U[:, FORK_COLS[1]], a2, a3)
     P["divert"] = divert
     P["keep"]   = keep
@@ -327,7 +311,7 @@ CORRECTIONS = {
 }
 
 
-# ── 5. SAMPLED INPUTS — d = 31 ────────────────────────────────────────
+# ── 5. SAMPLED INPUTS — d = 32 ────────────────────────────────────────
 # spec = (lo, hi, dist, mode[, sigma])
 #
 # S11: the 12 independent monthly positions collapsed to ONE shared position
@@ -337,8 +321,8 @@ CORRECTIONS = {
 BANDS = {
  # -- mass track --
  "p":            (0.0,    1.0,    "uniform",  None),
- "q":            (0.0,    1.0,    "uniform",  None),
- "p_jitter_sd":  (0.00,   0.12,   "pert",      0.05),   # S9 per-year wobble
+ "q_resid":      (0.0,    1.0,    "uniform",  None),   # S8 residual, q derived
+ "m_jitter_sd":  (0.00,   0.12,   "pert",      0.05),   # S9 per-year tonnage noise
  # -- residential thermal --
  "T_offset":     (2.0,   22.0,    "pert",     12.0),
  "w_shared":     (0.0,    1.0,    "uniform",  None),    # S11 one climate draw
@@ -363,7 +347,8 @@ BANDS = {
  # -- fork timing (S2) --
  "divert_mid":   (2026.0, 2034.0, "pert",   2030.0),    # S2 ramp midpoint
  # -- collection (S12: per-stream recovery differs) --
- "collection":   (0.05,   0.70,   "pert",      0.25),
+ "collection":   (0.05,   0.70,   "pert",      0.25),   # S1 asymptotic rate
+ "coll_mid":     (2032.0, 2055.0, "pert",   2042.0),    # S1 ramp midpoint
  "coll_mult_keep":   (0.30, 0.90, "pert",      0.55),   # died in place
  "coll_mult_divert": (0.80, 1.30, "pert",      1.10),   # commercial channel
  # -- losses and derating --
@@ -379,7 +364,7 @@ BANDS = {
 # E_A = 3860.7 * 8.314 / 1000 = 32.1 kJ/mol, so the median run reproduces it.
 
 PARAM_ORDER = {          # name -> column index in the unit hypercube
- "p": 0, "q": 1, "p_jitter_sd": 2,
+ "p": 0, "q_resid": 1, "m_jitter_sd": 2,
  "T_offset": 3, "w_shared": 4, "w_spread": 5, "warming_rate": 6,
  "defect_2018": 7, "defect_2036": 8, "y_mid": 9,
  "soh_retire18": 10, "soh_retire36": 11,
@@ -388,25 +373,34 @@ PARAM_ORDER = {          # name -> column index in the unit hypercube
  "N_tel_base": 17, "N_tel_growth": 18, "refurb_gain": 19,
  "divert_mid": 20,
  # columns 21-22 are the fork stick-breaking pair
- "collection": 23, "coll_mult_keep": 24, "coll_mult_divert": 25,
- "early_loss": 26, "derate_frac": 27, "life_cv": 28,
- "E_A": 29, "a_d1": 30,
+ "collection": 23, "coll_mid": 24,
+ "coll_mult_keep": 25, "coll_mult_divert": 26,
+ "early_loss": 27, "derate_frac": 28, "life_cv": 29,
+ "E_A": 30, "a_d1": 31,
 }
 
 FORK_COLS  = (21, 22)
 FORK_ALPHA = (1.5, 3.0, 5.5)       # divert / keep / direct -> .15 / .30 / .55
 
-# ── copula couplings (S8, S10) ────────────────────────────────────────
-# Row-wise conditional Gaussian copula: z2' = rho*z1 + sqrt(1-rho^2)*z2.
-# Deterministic per row, so it preserves BOTH the LHS stratification of the
-# driving column AND the Saltelli A/B/AB structure — unlike rank-reordering
-# (Iman-Conover), which would silently invalidate the Sobol design.
-COPULAS = (
-    # (driver, dependent, rho, why)
-    ("p", "q", 0.45, "an import boom is disproportionately a residential boom"),
-    ("collection", "divert_u", 0.55,
-     "functioning reverse logistics both collects and diverts"),
-)
+# ── S8 as REPARAMETERISATION, not correlation ─────────────────────────
+# Sobol's variance decomposition is only orthogonal for INDEPENDENT inputs.
+# Correlating q with p via a copula made `collection` score ST 0.34 on peak
+# year despite never being read inside run_batch — the index was reporting the
+# fork's influence under collection's name.
+#
+# So the dependence moves out of the input distribution and into the model:
+#   q = Q_BETA * p + (1 - Q_BETA) * q_resid
+# `p` and `q_resid` are independent, so Sobol is valid with no caveat, and
+# p's index now legitimately includes its effect flowing THROUGH share —
+# which is the causal claim ("an import boom is a residential boom").
+# q_resid carries share uncertainty independent of volume.
+#
+# Q_BETA = 0.33 gives corr(p, q) ~= 0.45, the copula's old target.
+Q_BETA = 0.33
+
+# S10 (collection -> divert) is DROPPED. `collection` is applied at analysis
+# time, outside the kernel, so that coupling's only effect on the decomposition
+# was a phantom index.
 
 
 # ── 6. DEFECTION -> DUTY CYCLE MAPPING ────────────────────────────────
@@ -415,8 +409,13 @@ COPULAS = (
 # draw deliberately — a run cannot have heavy defection with shallow
 # discharges. Constants are reasoned from sizing logic + BMS convention, not
 # survey data (known simplification).
+# S15 — the solar cycle is one discharge per day, but multi-hour load shedding
+# adds EVENING discharges on top of it, when PV is not generating. The old
+# 0.85-1.20 EFC/day band admitted no shedding at all. Widened to 0.70-1.90 so
+# the band spans "PV only, no shedding" through "PV plus heavy shedding".
+# Still reasoned, not sourced: the shedding-hours data hunt is outstanding.
 DEFECT_MAP = dict(
-    n_base   = 0.85,  n_slope   = 0.35,  n_cap = 2.0,   # EFC/day
+    n_base   = 0.70,  n_slope   = 1.20,  n_cap = 2.4,   # EFC/day
     dod_base = 0.60,  dod_slope = 0.20,                 # ceiling 0.80 = 20% BMS floor
     soc_base = 0.75,  soc_slope = -0.10,
 )
@@ -898,10 +897,15 @@ N_SMEAR = 7
 _SMEAR_Q = (np.arange(N_SMEAR) + 0.5) / N_SMEAR
 _SMEAR_Z = norm.ppf(_SMEAR_Q)                       # (N_SMEAR,)
 
-# S9 — per-year roughness on the envelope path. A run's position p is a single
-# coherent draw, but real customs discrepancy is not perfectly persistent from
-# year to year. Deterministic function of p (frac of p*prime), so it varies
-# across runs and years while keeping the Saltelli design valid.
+# S9 — per-year roughness. Applied to TONNAGE, not to the envelope position.
+# Position jitter had to be bounded to [0, 1], and clipping made it one-sided
+# at the envelope edges, biasing M inward. Tonnage has no such bound, and
+# reporting noise is what S9 actually represents: customs figures wobble
+# year to year, the underlying envelope does not.
+#
+# The pattern is centred per run (mean exactly zero across the 19 cohorts), so
+# a run's TOTAL mass is unchanged and only its distribution across years moves.
+# Deterministic in p, so LHS stratification and the Saltelli design survive.
 _JIT_PRIMES = np.array([7, 11, 13, 17, 19, 23, 29, 31, 37, 41,
                         43, 47, 53, 59, 61, 67, 71, 73, 79], dtype=float)
 
@@ -909,11 +913,39 @@ TEL_GATE_LO = 0.68      # S-gate: telecom rejects below this SOH
 TEL_GATE_HI = 0.72      # ...and accepts fully above this (soft ramp between)
 
 
-def run_batch(P, check_mass=True):
+def cohort_mass(P):
+    """Residential tonnes entering service, per run per cohort year -> (n, 19).
+
+    THE single definition of cohort mass. `run_batch` and the mass-conservation
+    test must both call this — recomputing it independently is how the S9
+    jitter silently desynchronised the two (the test predated the jitter and
+    rebuilt M from a flat `p`, so `expected` and the kernel disagreed by the
+    jitter's non-zero sum over the 19 cohorts).
+
+    S9: multiplicative, mean-zero per run reporting noise on tonnage. Applied
+    to mass rather than to envelope position, so there is no [0, 1] bound to
+    clip against and no edge bias; a run's total is preserved exactly.
+    """
+    jit   = 2.0 * (np.modf(P["p"][:, None] * _JIT_PRIMES[None, :])[0] - 0.5)
+    total = total_low + P["p"][:, None] * (total_high - total_low)  # (n, 19)
+    share = share_low + P["q"][:, None] * (share_high - share_low)
+    M     = total * share
+    # Centre MASS-WEIGHTED, not unweighted: cohort mass is concentrated in the
+    # late years (2036 alone is ~14% of the total), so an unweighted mean-zero
+    # pattern still shifts the run total. This makes sum(M*jit) exactly zero.
+    jit -= (M * jit).sum(axis=1, keepdims=True) / M.sum(axis=1, keepdims=True)
+    return M * (1.0 + P["m_jitter_sd"][:, None] * jit)              # tonnes
+
+
+def run_batch(P, check_mass=True, by_stream=False):
     """P: dict of (n,) arrays from transform().  Returns (n, N_YEARS) tonnes."""
     n = len(P["p"])
     run_idx = np.arange(n)
     W = np.zeros((n, N_YEARS))
+    # S12 needs arisings resolved BY STREAM: a pack that died in place is far
+    # harder to recover than one actively swapped out, so the three streams
+    # carry different collection multipliers at analysis time.
+    WS = {k: np.zeros((n, N_YEARS)) for k in ("direct", "keep", "divert")}          if by_stream else None
 
     kw = dict(a_T1=COEFF["a_T1"], a_s1=COEFF["a_s1"], a_s2=COEFF["a_s2"],
               a_d2=COEFF["a_d2"], a_t=COEFF["a_t"],
@@ -924,12 +956,8 @@ def run_batch(P, check_mass=True):
               + P["w"] * (MONTHLY_T_HIGH - MONTHLY_T_LOW)
               + P["T_offset"][:, None])                          # (n, 12) degC
 
-    # ── mass track, with S9 per-year jitter on the envelope path ─────
-    _jit = 2.0 * (np.modf(P["p"][:, None] * _JIT_PRIMES[None, :])[0] - 0.5)
-    p_y   = np.clip(P["p"][:, None] + P["p_jitter_sd"][:, None] * _jit, 0.0, 1.0)
-    total = total_low + p_y * (total_high - total_low)              # (n, 19)
-    share = share_low + P["q"][:, None] * (share_high - share_low)
-    M     = total * share                                           # tonnes
+    # ── mass track (S9 jitter lives in cohort_mass) ──────────────────
+    M = cohort_mass(P)                                              # (n, 19)
 
     # lognormal smear parameters (S6)
     sig   = np.sqrt(np.log(1.0 + P["life_cv"] ** 2))                # (n,)
@@ -986,6 +1014,9 @@ def run_batch(P, check_mass=True):
         surv = 1.0 - P["early_loss"]
         m    = M[:, j]
         o, f = _deposit(W, m * P["early_loss"], np.full(n, yf + 1.0), run_idx)
+        if by_stream:                       # early loss is scrapped, not reused
+            _deposit(WS["direct"], m * P["early_loss"],
+                     np.full(n, yf + 1.0), run_idx)
         lost += o
         furthest = max(furthest, f)
 
@@ -995,10 +1026,12 @@ def run_batch(P, check_mass=True):
             L_res  = years_between(1.0, soh_ret,            Dk)
             L_keep = years_between(1.0, P["soh_eol_keep"],  Dk)
             wk     = surv / N_SMEAR
-            for frac_arr, arr in ((direct_f + div_drop, y + L_res),
-                                  (keep_f,              y + L_keep),
-                                  (div_send,            y + L_res + L_tel)):
+            for _sk, frac_arr, arr in (("direct", direct_f + div_drop, y + L_res),
+                                       ("keep",   keep_f,              y + L_keep),
+                                       ("divert", div_send,            y + L_res + L_tel)):
                 o, f = _deposit(W, m * frac_arr * wk, arr, run_idx)
+                if by_stream:
+                    _deposit(WS[_sk], m * frac_arr * wk, arr, run_idx)
                 lost += o
                 furthest = max(furthest, f)
 
@@ -1014,7 +1047,7 @@ def run_batch(P, check_mass=True):
             f"{lost / expected:.3%} fell past {HORIZON_END}. "
             f"Furthest arrival {furthest:.0f} — "
             f"set HORIZON_END >= {furthest + 5:.0f}")
-    return W
+    return (W, WS) if by_stream else W
 
 
 if RUN:
@@ -1042,6 +1075,34 @@ if RUN:
     print(f"  arisings (64 runs, med)    : {np.median(_W.sum(axis=1)) / 1e3:,.0f} kt")
     print("Cell 6 OK")
 
+# S1 — collection is NOT a constant. Recovery infrastructure is near-absent
+# today and improves over decades, so the rate that applies to a tonne depends
+# on the year that tonne ARISES. `collection` is the asymptotic (mature) rate;
+# the ramp runs from COLL_FLOOR x that rate, through the sampled midpoint.
+# S12 — and it differs by stream: a pack that died in place is harder to
+# recover than one actively swapped out through a dealer.
+COLL_FLOOR = 0.15          # fraction of the mature rate in force in 2018
+COLL_K     = 0.18          # logistic steepness, ~25 yr from floor to plateau
+
+
+def collection_curve(P):
+    """(n, N_YEARS) collection rate by ARISING year (S1)."""
+    ramp = 1.0 / (1.0 + np.exp(-COLL_K * (YEAR_AXIS[None, :]
+                                          - P["coll_mid"][:, None])))
+    r0   = 1.0 / (1.0 + np.exp(-COLL_K * (HORIZON_START - P["coll_mid"])))[:, None]
+    ramp = (ramp - r0) / (1.0 - r0)                      # 0 at 2018, ->1 late
+    return P["collection"][:, None] * (COLL_FLOOR + (1.0 - COLL_FLOOR) * ramp)
+
+
+def collected_by_stream(WS, P):
+    """Apply the S1 time ramp and the S12 per-stream multipliers."""
+    base = collection_curve(P)
+    mult = {"direct": 1.0,
+            "keep":   P["coll_mult_keep"][:, None],
+            "divert": P["coll_mult_divert"][:, None]}
+    return {k: WS[k] * np.clip(base * mult[k], 0.0, 1.0) for k in WS}
+
+
 # %% [markdown]
 # ## Cell 7 — Latin Hypercube Monte Carlo
 # LHS slices each parameter into N equal-probability bins and places exactly one
@@ -1057,9 +1118,18 @@ if RUN:
     # W_arisings is every tonne reaching end of life. Collection is a policy
     # lever applied here, not inside the kernel, so the uncollected stream
     # (the burden the thesis is about) stays visible.
-    W_arisings    = run_batch(P)
-    W_collected   = W_arisings * P["collection"][:, None]
+    W_arisings, WS = run_batch(P, by_stream=True)
+    _coll         = collected_by_stream(WS, P)
+    W_collected   = sum(_coll.values())
     W_uncollected = W_arisings - W_collected
+
+    # Plot horizon follows the data: last year holding >0.1% of peak P90 flow,
+    # so a stream that runs to the 2090s is actually visible instead of being
+    # cut off at a hardcoded 2070.
+    _p90a = np.percentile(W_arisings, 90, axis=0)
+    _live = YEAR_AXIS[_p90a > _p90a.max() * 1e-3]
+    PLOT_END = int(min(HORIZON_END, (_live.max() if _live.size else 2070) + 5))
+    print(f"  plot horizon -> {PLOT_END}  (streams still active to {_live.max()})")
 
     save(pd.DataFrame(W_arisings, columns=YEAR_AXIS.astype(str)), "07_montecarlo_raw")
     save(pd.DataFrame({k: v for k, v in P.items() if v.ndim == 1}), "07_draws")
@@ -1126,8 +1196,8 @@ if RUN:
                        alpha=0.25, label="P10-P90")
     ax[0].plot(YEAR_AXIS, p50 / 1e3, c="#2a78d6", lw=2, label="P50")
     ax[0].axvline(2036, c="#888780", ls=":", lw=1)
-    ax[0].axvspan(2060, 2070, color="#888780", alpha=0.12, zorder=0)
-    ax[0].set_xlim(HORIZON_START, 2070)
+    ax[0].axvspan(2060, PLOT_END, color="#888780", alpha=0.12, zorder=0)
+    ax[0].set_xlim(HORIZON_START, PLOT_END)
     ax[0].set_ylabel("kt/yr")
     ax[0].set_title(f"EOL arisings, 2018-2036 cohorts  (N={N_RUNS}, LHS)")
     ax[0].legend(fontsize=8)
@@ -1149,7 +1219,7 @@ if RUN:
     for n, a in zip(LADDER, [0.3, 0.5, 0.75, 1.0]):
         ax[2].plot(YEAR_AXIS, conv[("lhs", n)]["p90"] / 1e3, c="#2a78d6",
                    alpha=a, lw=1.6, label=f"N={n}")
-    ax[2].set_xlim(HORIZON_START, 2070)
+    ax[2].set_xlim(HORIZON_START, PLOT_END)
     ax[2].set_ylabel("kt/yr")
     ax[2].set_title("P90 curve stability")
     ax[2].legend(fontsize=8)
@@ -1209,7 +1279,7 @@ if RUN:
 
     fig, ax = plt.subplots(2, 2, figsize=(13, 9))
     ax[0, 0].fill_between(YEAR_AXIS, p10/1e3, p90/1e3, color="#2a78d6",
-                          alpha=0.20, label="P10-P90")
+                          alpha=0.20, label="P10-P90 (model belief)")
     ax[0, 0].fill_between(YEAR_AXIS, p25/1e3, p75/1e3, color="#2a78d6",
                           alpha=0.25, label="P25-P75")
     ax[0, 0].plot(YEAR_AXIS, p50/1e3, c="#2a78d6", lw=1, ls="--", alpha=0.7,
@@ -1219,15 +1289,16 @@ if RUN:
                   color="#888780", rotation=90, va="top",
                   transform=ax[0, 0].get_xaxis_transform())
     # the decay to zero is where the INPUT DATA ends, not where waste ends
-    ax[0, 0].axvspan(2060, 2070, color="#888780", alpha=0.12, zorder=0)
-    ax[0, 0].text(2065, 0.55, "tail is a data-horizon artifact,"
+    ax[0, 0].axvspan(2060, PLOT_END, color="#888780", alpha=0.12, zorder=0)
+    ax[0, 0].text((2060 + PLOT_END) / 2, 0.55, "tail is a data-horizon artifact,"
                   " not a forecast",
                   fontsize=6.5, color="#6a6862", ha="center", va="center",
                   transform=ax[0, 0].get_xaxis_transform())
-    ax[0, 0].set_xlim(HORIZON_START, 2070)
+    ax[0, 0].set_xlim(HORIZON_START, PLOT_END)
     ax[0, 0].set_ylabel("kt/yr")
-    ax[0, 0].set_title("Residential LFP EOL arisings — 2018-2036 import "
-                       "cohorts only")
+    ax[0, 0].set_title("Residential LFP EOL arisings - 2018-2036 cohorts"
+                       " | band = parameter uncertainty, NOT fleet spread",
+                       fontsize=10)
     ax[0, 0].legend(fontsize=8)
     ax[0, 0].grid(alpha=0.3)
 
@@ -1237,19 +1308,25 @@ if RUN:
                           alpha=0.20, label="inflow band")
     ax[0, 1].fill_between(YEAR_AXIS, p10/1e3, p90/1e3, color="#eb6834",
                           alpha=0.25, label="EOL waste band")
-    ax[0, 1].set_xlim(HORIZON_START, 2070)
+    ax[0, 1].set_xlim(HORIZON_START, PLOT_END)
     ax[0, 1].set_ylabel("kt/yr")
     ax[0, 1].set_title("Inflow -> outflow: shifted and smeared")
     ax[0, 1].legend(fontsize=8)
     ax[0, 1].grid(alpha=0.3)
 
-    ax[1, 0].hist(peak_year,
-                  bins=np.arange(peak_year.min()-.5, peak_year.max()+1.5),
-                  color="#2a78d6", alpha=0.75, edgecolor="white", linewidth=0.5)
-    ax[1, 0].axvline(np.median(peak_year), c="#e34948", lw=2)
-    ax[1, 0].set_xlabel("peak year")
-    ax[1, 0].set_ylabel("runs")
-    ax[1, 0].set_title("Timing uncertainty")
+    # S7 — the bands above are percentiles ACROSS RUNS: they describe how
+    # uncertain the model is, not how the fleet is distributed. This panel
+    # shows the quantity itself, in tonnes, with no percentile framing.
+    _tot = np.sort(W_arisings.sum(axis=1)) / 1e3
+    ax[1, 0].plot(np.linspace(0, 100, _tot.size), _tot, c="#1baf7a", lw=2)
+    for _q, _c in ((10, "#888780"), (50, "#e34948"), (90, "#888780")):
+        ax[1, 0].axvline(_q, c=_c, ls=":", lw=1)
+        ax[1, 0].annotate(f"P{_q}  {np.percentile(_tot, _q):,.0f} kt",
+                          (_q, np.percentile(_tot, _q)), fontsize=7,
+                          xytext=(4, -10), textcoords="offset points")
+    ax[1, 0].set_xlabel("percentile of runs")
+    ax[1, 0].set_ylabel("total EOL arisings, kt")
+    ax[1, 0].set_title("Total mass by run — the actual quantity, not a band")
     ax[1, 0].grid(alpha=0.3)
 
     c10, c50, c90 = [np.percentile(np.cumsum(W_arisings, axis=1), q, axis=0)
@@ -1262,7 +1339,7 @@ if RUN:
     ax[1, 1].fill_between(YEAR_AXIS, k10/1e3, k90/1e3, color="#eb6834",
                           alpha=0.30, label="collected P10-P90")
     ax[1, 1].plot(YEAR_AXIS, k50/1e3, c="#eb6834", lw=1.4, ls="--", alpha=0.85)
-    ax[1, 1].set_xlim(HORIZON_START, 2070)
+    ax[1, 1].set_xlim(HORIZON_START, PLOT_END)
     ax[1, 1].set_ylabel("cumulative kt")
     ax[1, 1].set_title("Cumulative EOL mass — the gap is uncollected")
     ax[1, 1].legend(fontsize=8)
