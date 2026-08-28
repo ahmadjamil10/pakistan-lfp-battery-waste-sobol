@@ -1484,6 +1484,72 @@ if RUN:
     plt.show()
     print(f"\n  corr(peak year, total mass) = {_r:+.4f}  "
           "(~0 => timing and magnitude are independent)")
+
+    # ── counterfactual: no telecom diversion ─────────────────────────
+    # The thesis is that diversion does not change the waste BURDEN, only
+    # WHEN it lands. That is a claim about a comparison, so it needs the
+    # comparison run. Same draws, same seed, divert forced to zero: the
+    # kernel derives direct_f residually, so zeroing P["divert"] sends all
+    # non-kept mass straight to disposal with no other change.
+    P_cf = {**P, "divert": np.zeros_like(P["divert"])}
+    W_cf = run_batch(P_cf)
+
+    _rel = abs(W_arisings.sum() - W_cf.sum()) / W_arisings.sum()
+    assert _rel < 1e-9, f"counterfactual changed total mass by {_rel:.2e}"
+
+    _c, _c0 = np.cumsum(W_arisings, axis=1), np.cumsum(W_cf, axis=1)
+    _t50    = YEAR_AXIS[np.argmax(_c  / _c [:, -1][:, None] >= 0.5, axis=1)]
+    _t50cf  = YEAR_AXIS[np.argmax(_c0 / _c0[:, -1][:, None] >= 0.5, axis=1)]
+    _delay  = _t50 - _t50cf
+
+    figc, axc = plt.subplots(1, 3, figsize=(18, 5))
+
+    for _A, _c_, _lab in ((W_cf, "#e34948", "no diversion (counterfactual)"),
+                          (W_arisings, "#2a78d6", "with diversion")):
+        _q10, _q50, _q90 = np.percentile(_A, [10, 50, 90], axis=0)
+        axc[0].fill_between(YEAR_AXIS, _q10/1e3, _q90/1e3, color=_c_, alpha=.16)
+        axc[0].plot(YEAR_AXIS, _q50/1e3, c=_c_, lw=2, label=_lab)
+    axc[0].set_xlim(HORIZON_START, PLOT_END)
+    axc[0].set_xlabel("year"); axc[0].set_ylabel("kt/yr")
+    axc[0].set_title("Same mass, later arrival")
+    axc[0].legend(fontsize=8); axc[0].grid(alpha=.3)
+
+    _d50   = np.percentile(_c0 - _c, 50, axis=0) / 1e3
+    axc[1].fill_between(YEAR_AXIS, 0, _d50, color="#7a4fd6", alpha=.30)
+    axc[1].plot(YEAR_AXIS, _d50, c="#7a4fd6", lw=2)
+    axc[1].axhline(0, c="#888780", lw=.8)
+    axc[1].annotate(f"peak deferral {_d50.max():,.0f} kt", (YEAR_AXIS[_d50.argmax()], _d50.max()),
+                    fontsize=8, xytext=(6, -12), textcoords="offset points")
+    axc[1].set_xlim(HORIZON_START, PLOT_END)
+    axc[1].set_xlabel("year"); axc[1].set_ylabel("kt deferred (median)")
+    axc[1].set_title("Mass held out of the waste stream by reuse")
+    axc[1].grid(alpha=.3)
+
+    axc[2].hist(_delay, bins=np.arange(_delay.min()-.5, _delay.max()+1.5),
+                color="#7a4fd6", alpha=.8, edgecolor="white", linewidth=.4)
+    axc[2].axvline(np.median(_delay), c="#e34948", lw=2,
+                   label=f"median {np.median(_delay):+.0f} yr")
+    axc[2].set_xlabel("postponement of the half-mass year, yr")
+    axc[2].set_ylabel("runs")
+    axc[2].set_title("How much later, per run")
+    axc[2].legend(fontsize=8); axc[2].grid(alpha=.3)
+
+    plt.tight_layout()
+    savefig("08_counterfactual")
+    plt.show()
+
+    print("\n  COUNTERFACTUAL — no telecom diversion")
+    print(f"    total mass identical to {_rel:.1e} relative "
+          "(diversion delays, never removes)")
+    for _lab, _a, _b in (("half-mass year", _t50, _t50cf),
+                         ("peak year", YEAR_AXIS[np.argmax(W_arisings, 1)],
+                          YEAR_AXIS[np.argmax(W_cf, 1)])):
+        print(f"    {_lab:16} with {np.median(_a):.0f}   without "
+              f"{np.median(_b):.0f}   postponed {np.median(_a - _b):+.0f} yr")
+    for _yr in (2040, 2050):
+        _x = np.median(W_cf[:, YEAR_AXIS <= _yr].sum(1)
+                       - W_arisings[:, YEAR_AXIS <= _yr].sum(1)) / 1e3
+        print(f"    mass deferred past {_yr}: {_x:,.0f} kt")
     print("Cell 8 OK")
 
 # %% [markdown]
