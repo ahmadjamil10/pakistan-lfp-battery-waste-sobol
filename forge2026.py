@@ -1348,6 +1348,76 @@ if RUN:
     plt.tight_layout()
     savefig("08_results")
     plt.show()
+
+    # ── timing uncertainty, magnitude removed ────────────────────────
+    # The waste-wave band conflates two things: a wide band can mean "we do
+    # not know how much" or "we do not know when". Dividing each run by its
+    # OWN total removes magnitude entirely, so what is left is pure timing.
+    _cum   = np.cumsum(W_arisings, axis=1)
+    _share = _cum / _cum[:, -1][:, None]                  # each run -> 0..1
+
+    def _year_at(f):                                      # first year past f
+        return YEAR_AXIS[np.argmax(_share >= f, axis=1)]
+
+    t25, t50, t75 = _year_at(0.25), _year_at(0.50), _year_at(0.75)
+
+    figt, axt = plt.subplots(1, 3, figsize=(18, 5))
+
+    s10, s50, s90 = np.percentile(_share, [10, 50, 90], axis=0)
+    axt[0].fill_between(YEAR_AXIS, s10 * 100, s90 * 100, color="#7a4fd6",
+                        alpha=0.25, label="P10-P90 across runs")
+    axt[0].plot(YEAR_AXIS, s50 * 100, c="#7a4fd6", lw=2, label="P50")
+    for _f, _lab in ((25, "25%"), (50, "50%"), (75, "75%")):
+        axt[0].axhline(_f, c="#888780", ls=":", lw=1)
+        axt[0].annotate(_lab, (HORIZON_START + 1, _f + 1.5), fontsize=7,
+                        color="#888780")
+    axt[0].set_xlim(HORIZON_START, PLOT_END)
+    axt[0].set_ylim(0, 100)
+    axt[0].set_xlabel("year")
+    axt[0].set_ylabel("% of that run's total arisings, cumulative")
+    axt[0].set_title("Timing only — each run normalised by its own total")
+    axt[0].legend(fontsize=8, loc="lower right")
+    axt[0].grid(alpha=0.3)
+
+    axt[1].hist(peak_year,
+                bins=np.arange(peak_year.min() - .5, peak_year.max() + 1.5),
+                color="#7a4fd6", alpha=0.8, edgecolor="white", linewidth=0.5)
+    axt[1].axvline(np.median(peak_year), c="#e34948", lw=2,
+                   label=f"P50 {np.median(peak_year):.0f}")
+    axt[1].axvspan(np.percentile(peak_year, 10), np.percentile(peak_year, 90),
+                   color="#7a4fd6", alpha=0.12,
+                   label=f"P10-P90 {np.percentile(peak_year, 90) - np.percentile(peak_year, 10):.0f} yr")
+    axt[1].set_xlabel("peak year")
+    axt[1].set_ylabel("runs")
+    axt[1].set_title("When the wave peaks")
+    axt[1].legend(fontsize=8)
+    axt[1].grid(alpha=0.3)
+
+    _pos, _dat = [1, 2, 3], [t25, t50, t75]
+    axt[2].violinplot(_dat, positions=_pos, showextrema=False, widths=0.8)
+    bx = axt[2].boxplot(_dat, positions=_pos, widths=0.18, showfliers=False,
+                        patch_artist=True)
+    for _b in bx["boxes"]:
+        _b.set_facecolor("#7a4fd6"); _b.set_alpha(0.75)
+    for i, (_p, _d) in enumerate(zip(_pos, _dat)):
+        axt[2].annotate(f"{np.percentile(_d, 10):.0f}-{np.percentile(_d, 90):.0f}",
+                        (_p, np.percentile(_d, 90)), fontsize=7, ha="center",
+                        xytext=(0, 6), textcoords="offset points")
+    axt[2].set_xticks(_pos)
+    axt[2].set_xticklabels(["first 25%", "half", "first 75%"])
+    axt[2].set_ylabel("calendar year")
+    axt[2].set_title("Year by which a given share has arrived")
+    axt[2].grid(alpha=0.3, axis="y")
+
+    plt.tight_layout()
+    savefig("08_timing")
+    plt.show()
+
+    print(f"\n  TIMING (magnitude removed)      P10    P50    P90")
+    for _lab, _d in (("first 25% arrives by", t25), ("half arrives by", t50),
+                     ("first 75% arrives by", t75)):
+        print(f"  {_lab:24} {np.percentile(_d, 10):6.0f} "
+              f"{np.percentile(_d, 50):6.0f} {np.percentile(_d, 90):6.0f}")
     print("Cell 8 OK")
 
 # %% [markdown]
