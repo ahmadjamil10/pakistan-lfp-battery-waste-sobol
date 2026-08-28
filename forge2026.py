@@ -131,9 +131,13 @@ def load(name):
     return pd.read_parquet(OUT_DIR / f"{name}.parquet")
 
 
-def savefig(name):
+FIG_DPI = 600            # publication raster; 150 was screen-only
+
+
+def savefig(name, dpi=None):
     FIG_DIR.mkdir(parents=True, exist_ok=True)
-    plt.savefig(FIG_DIR / f"{name}.png", dpi=150, bbox_inches="tight")
+    plt.savefig(FIG_DIR / f"{name}.png", dpi=dpi or FIG_DPI,
+                bbox_inches="tight")
 
 
 # ══ INVERSE-CDF MAPPERS ═══════════════════════════════════════════════
@@ -1418,6 +1422,68 @@ if RUN:
                      ("first 75% arrives by", t75)):
         print(f"  {_lab:24} {np.percentile(_d, 10):6.0f} "
               f"{np.percentile(_d, 50):6.0f} {np.percentile(_d, 90):6.0f}")
+
+    # ── timing x magnitude, one run = one point ──────────────────────
+    # The wave band superimposes the two uncertainties. Plotting each run's
+    # peak year against its own total separates them, and the SHAPE of the
+    # cloud answers whether they are coupled: a blob means independent, a
+    # tilted ellipse would mean one predicts the other.
+    from matplotlib.gridspec import GridSpec
+
+    _tot_kt = W_arisings.sum(axis=1) / 1e3
+    _r      = float(np.corrcoef(peak_year, _tot_kt)[0, 1])
+
+    figj = plt.figure(figsize=(11, 8.5))
+    _gs  = GridSpec(2, 2, width_ratios=[4, 1.1], height_ratios=[1.1, 4],
+                    hspace=0.04, wspace=0.04)
+    axj  = figj.add_subplot(_gs[1, 0])
+    axjt = figj.add_subplot(_gs[0, 0], sharex=axj)
+    axjr = figj.add_subplot(_gs[1, 1], sharey=axj)
+
+    _hb = axj.hexbin(peak_year, _tot_kt, gridsize=26, cmap="Purples",
+                     mincnt=1, linewidths=0)
+    for _q, _ls in ((10, ":"), (50, "-"), (90, ":")):
+        axj.axhline(np.percentile(_tot_kt, _q),   c="#e34948", ls=_ls, lw=1.1, alpha=.8)
+        axj.axvline(np.percentile(peak_year, _q), c="#2a78d6", ls=_ls, lw=1.1, alpha=.8)
+    axj.annotate(f"mass P10-P90\n{np.percentile(_tot_kt,10):,.0f} - "
+                 f"{np.percentile(_tot_kt,90):,.0f} kt",
+                 (0.985, 0.055), xycoords="axes fraction", ha="right",
+                 fontsize=8, color="#e34948")
+    axj.annotate(f"timing P10-P90\n{np.percentile(peak_year,10):.0f} - "
+                 f"{np.percentile(peak_year,90):.0f}  "
+                 f"({np.percentile(peak_year,90)-np.percentile(peak_year,10):.0f} yr)",
+                 (0.015, 0.94), xycoords="axes fraction", fontsize=8,
+                 color="#2a78d6")
+    axj.annotate(f"corr(timing, mass) = {_r:+.3f}\nnearly independent - the two\n"
+                 "uncertainties do not trade off",
+                 (0.985, 0.94), xycoords="axes fraction", ha="right", va="top",
+                 fontsize=8.5, color="#3a3833",
+                 bbox=dict(boxstyle="round,pad=0.45", fc="white",
+                           ec="#c8c6c0", alpha=.9))
+    axj.set_xlabel("peak year   ->   TIMING uncertainty")
+    axj.set_ylabel("total EOL arisings, kt   ->   MAGNITUDE uncertainty")
+    axj.grid(alpha=0.25)
+
+    axjt.hist(peak_year, bins=np.arange(peak_year.min()-.5, peak_year.max()+1.5),
+              color="#2a78d6", alpha=.8, edgecolor="white", linewidth=.4)
+    axjt.set_ylabel("runs", fontsize=8)
+    axjt.tick_params(labelbottom=False)
+    axjt.set_title("Timing and magnitude uncertainty, one run = one point  "
+                   f"(N={len(_tot_kt):,})", fontsize=12, pad=10)
+    axjt.grid(alpha=0.25)
+
+    axjr.hist(_tot_kt, bins=40, orientation="horizontal", color="#e34948",
+              alpha=.8, edgecolor="white", linewidth=.4)
+    axjr.set_xlabel("runs", fontsize=8)
+    axjr.tick_params(labelleft=False)
+    axjr.grid(alpha=0.25)
+
+    _cbj = figj.colorbar(_hb, ax=axjr, fraction=.09, pad=.35)
+    _cbj.set_label("runs per cell", fontsize=8)
+    savefig("08_joint_timing_mass")
+    plt.show()
+    print(f"\n  corr(peak year, total mass) = {_r:+.4f}  "
+          "(~0 => timing and magnitude are independent)")
     print("Cell 8 OK")
 
 # %% [markdown]
@@ -1560,6 +1626,53 @@ if RUN:
 
     plt.tight_layout()
     savefig("09_sobol")
+    plt.show()
+
+    # ── Sobol heat map: every input against both outputs ─────────────
+    # One row per input, one column-pair per output, each cell split
+    # S1 | ST on a shared scale. The S1->ST gap within a cell reads as
+    # interaction strength; a row dark on one output and blank on the
+    # other is the magnitude/timing separation stated as a table.
+    _Z  = np.column_stack([sob.S1, sob.ST, sob_t.S1, sob_t.ST])
+    _nm = sob.param.to_numpy()
+    _o  = np.argsort(np.maximum(_Z[:, 1], _Z[:, 3]))
+    _Z, _nm = _Z[_o], _nm[_o]
+    _Zc = np.clip(_Z, 0.0, None)          # negative S1 is estimator noise
+    _n  = len(_nm)
+
+    figh, axh = plt.subplots(figsize=(8.2, 0.30 * _n + 2.0))
+    _imh = axh.imshow(_Zc, cmap="magma_r", aspect="auto", vmin=0.0,
+                      vmax=float(_Zc.max()), interpolation="nearest")
+    for _i in range(_n):
+        for _j in range(4):
+            if _Z[_i, _j] < 0.004:
+                continue
+            axh.text(_j, _i, f"{_Z[_i, _j]:.2f}".lstrip("0"), ha="center",
+                     va="center", fontsize=6.4,
+                     color="white" if _Zc[_i, _j] > _Zc.max() * 0.55 else "#2a2824")
+    axh.axvline(1.5, color="white", lw=3)
+    for _x in (0.5, 2.5):
+        axh.axvline(_x, color="white", lw=0.8, alpha=0.65)
+    for _y in np.arange(_n) + 0.5:
+        axh.axhline(_y, color="white", lw=0.45, alpha=0.5)
+    axh.set_yticks(range(_n))
+    axh.set_yticklabels(_nm, fontsize=7.5)
+    axh.set_xticks([0, 1, 2, 3])
+    axh.set_xticklabels(["S1", "ST", "S1", "ST"], fontsize=8.5)
+    axh.tick_params(axis="x", length=0)
+    _sec = axh.secondary_xaxis("top")
+    _sec.set_xticks([0.5, 2.5])
+    _sec.set_xticklabels(["cumulative mass to 2050\n(MAGNITUDE)",
+                          "peak year\n(TIMING)"], fontsize=9.5)
+    _sec.tick_params(length=0)
+    axh.set_title("Sobol indices - every input against both outputs\n"
+                  "S1 = acting alone   .   ST = including interactions",
+                  fontsize=10.5, pad=34)
+    _cbh = figh.colorbar(_imh, ax=axh, fraction=0.035, pad=0.02)
+    _cbh.set_label("Sobol index (shared scale)", fontsize=8.5)
+    _cbh.ax.tick_params(labelsize=7.5)
+    plt.tight_layout()
+    savefig("09_sobol_heatmap")
     plt.show()
     print("Cell 9 OK")
 
