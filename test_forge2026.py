@@ -154,19 +154,23 @@ def test_grid_length_matches_cohorts():
 
 
 def test_env_data_matches_spreadsheet():
-    # image.png transcription: a few spot values (spec §2.1)
+    # history: customs / mirror mass, used as reported (spec §2.1)
     idx = {int(y): i for i, y in enumerate(fg.ENV_YEARS)}
     assert fg.ENV_LOW[idx[2018]] == 151 and fg.ENV_HIGH[idx[2018]] == 349
     assert fg.ENV_LOW[idx[2025]] == 4123 and fg.ENV_HIGH[idx[2025]] == 23510
-    assert fg.ENV_LOW[idx[2036]] == 132000 and fg.ENV_HIGH[idx[2036]] == 638000
+    # forecast: Shah (2026) Table 7 energy x the measured pack conversion
+    assert fg.ENV_LOW[idx[2036]] == 22.0 * 1e3 * fg.CONV_LO
+    assert fg.ENV_HIGH[idx[2036]] == 58.0 * 1e3 * fg.CONV_HI
+    # the conversion must stay inside the datasheet range it was measured from
+    assert 8.0 <= fg.CONV_LO < fg.CONV_HI <= 11.5
 
 
 # ══ SAMPLING / TRANSFORM (spec §7 #9 + guards) ════════════════════════
 
-def test_fork_sums_to_one_and_direct_positive():          # §7 #9
+def test_fork_sums_to_one_and_discard_positive():          # §7 #9
     _, P = _lhs(256)
-    assert np.allclose(P["direct"] + P["keep"] + P["divert"], 1.0)
-    assert (P["direct"] > 0).all()
+    assert np.allclose(P["discard"] + P["keep"] + P["divert"], 1.0)
+    assert (P["discard"] > 0).all()
 
 
 def test_transform_output_shapes():
@@ -218,7 +222,7 @@ def test_fork_marginals_dirichlet():
     _, P = _lhs(4096)
     assert P["divert"].mean() == pytest.approx(0.15, abs=0.03)
     assert P["keep"].mean() == pytest.approx(0.30, abs=0.03)
-    assert P["direct"].mean() == pytest.approx(0.55, abs=0.03)
+    assert P["discard"].mean() == pytest.approx(0.55, abs=0.03)
 
 
 # ══ KERNEL (spec §7 #10 + §6.1 horizon + sanity) ══════════════════════
