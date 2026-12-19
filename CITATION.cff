@@ -1,0 +1,54 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper below and this repository."
+title: "Residential LFP battery waste in Pakistan: uncertainty and Sobol sensitivity analysis"
+type: software
+license: MIT
+repository-code: "https://github.com/ahmadjamil10/pakistan-lfp-battery-waste-sobol"
+keywords:
+  - lithium iron phosphate batteries
+  - end-of-life
+  - material flow analysis
+  - battery second life
+  - global sensitivity analysis
+  - Sobol indices
+  - Latin hypercube sampling
+  - Pakistan
+authors:
+  - family-names: Jamil
+    given-names: Ahmad
+    affiliation: "University of Stavanger"
+    orcid: "https://orcid.org/0000-0002-2419-9451"
+  - family-names: Ashraf
+    given-names: Muhammad Ahsan
+  - family-names: Farooq
+    given-names: Faisal
+    affiliation: "Ulm University"
+  - family-names: Chaudhry
+    given-names: Mohammad Bilal
+    affiliation: "VentureDive (Pvt) Ltd"
+  - family-names: Khaliq
+    given-names: Raheeb
+    affiliation: "Kiwai Beauty (Pvt) Ltd"
+preferred-citation:
+  type: conference-paper
+  title: "Estimating the Magnitude and Timing of Residential Battery Storage Waste in Pakistan — An Uncertainty and Global Sensitivity Analysis"
+  authors:
+    - family-names: Jamil
+      given-names: Ahmad
+      orcid: "https://orcid.org/0000-0002-2419-9451"
+    - family-names: Ashraf
+      given-names: Muhammad Ahsan
+    - family-names: Farooq
+      given-names: Faisal
+    - family-names: Chaudhry
+      given-names: Mohammad Bilal
+    - family-names: Khaliq
+      given-names: Raheeb
+  collection-title: "Environmental and Earth Sciences Proceedings"
+  publisher:
+    name: MDPI
+  conference:
+    name: "FFC International Conference on Future Operations for Research and Green Environment (FORGE-2026)"
+    location: "Topi, Pakistan"
+  year: 2026
+  notes: "Under review. DOI to be added on publication."
