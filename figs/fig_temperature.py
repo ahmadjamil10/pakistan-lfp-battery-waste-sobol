@@ -5,6 +5,13 @@ v2 (paper v3.4 figure pass): panels labelled (a) and (b), no titles, larger
 fonts, no gridlines, month names, x tick labels at 45 degrees, sentence case,
 units in parentheses, light-blue derating bars.
 """
+# Run from anywhere: locate the repository root, import the model from there,
+# and read/write out/ relative to it.
+import os, sys, pathlib
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_ROOT))
+os.chdir(_ROOT)
+os.makedirs("out/fig", exist_ok=True)
 import os
 os.environ["FORGE_RUN"] = "0"
 import numpy as np, matplotlib

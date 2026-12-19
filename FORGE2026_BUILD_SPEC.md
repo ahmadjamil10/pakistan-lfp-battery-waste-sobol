@@ -1,5 +1,13 @@
 # FORGE 2026 — Build Specification
 
+> **Historical document — August 2026 build handoff.** This specification guided
+> the original build and is kept for provenance. It is **superseded by the code
+> (`forge2026.py`) and the paper**. Several details changed after it was written,
+> among them: 32 sampled inputs (not 29), a Saltelli design of 139,264 runs, and
+> forecast years stored as energy and converted at 8.0–11.5 kg/kWh (not the
+> 6–11 kg/kWh embedded conversion described in §2). Where this document and the
+> code disagree, the code is correct.
+
 **Project:** From Boom to Burden — Residential LFP End-of-Life Waste Wave, Pakistan
 **Deliverable:** 8-page proof of concept, ~4k words. Reuse-first thesis. TEA deferred.
 **Status:** Cells 1–10 written. Cells 1–5 verified running. Cell 6 debugging in progress.

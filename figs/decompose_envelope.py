@@ -10,6 +10,13 @@ Total cumulative mass depends only on the mass track, so the decomposition needs
 no kernel run: Sum_y M(y) is a closed-form function of these three plus the
 share residual and the jitter amplitude.
 """
+# Run from anywhere: locate the repository root, import the model from there,
+# and read/write out/ relative to it.
+import os, sys, pathlib
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_ROOT))
+os.chdir(_ROOT)
+os.makedirs("out/fig", exist_ok=True)
 import os
 os.environ["FORGE_RUN"] = "0"
 import numpy as np

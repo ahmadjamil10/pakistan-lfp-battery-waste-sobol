@@ -5,8 +5,8 @@
 numpy>=1.26
 pandas>=2.1
 scipy>=1.11
-matplotlib>=3.8
-SALib>=1.5.1          # Saltelli sampling; column ordering is version-sensitive (Plan R6)
+matplotlib>=3.10      # orientation= in violinplot (figs/fig_distributions.py)
+SALib==1.5.2          # pinned: the paper used 1.5.2; Saltelli column ordering is version-sensitive
 pyarrow>=15.0         # parquet backend for pandas.to_parquet
 
 # --- testing ---

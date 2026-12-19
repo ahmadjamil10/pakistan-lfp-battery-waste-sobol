@@ -6,6 +6,13 @@ v3 (paper v3.4 figure pass): portrait layout, parameters down the page and
 strongest first, larger fonts, no title, parameter names taken from Appendix A,
 sentence case throughout, "announced policy" in place of "MEDIUM POLICY".
 """
+# Run from anywhere: locate the repository root, import the model from there,
+# and read/write out/ relative to it.
+import os, sys, pathlib
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_ROOT))
+os.chdir(_ROOT)
+os.makedirs("out/fig", exist_ok=True)
 import textwrap
 import numpy as np, pandas as pd, matplotlib
 matplotlib.use("Agg")

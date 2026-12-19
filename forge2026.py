@@ -12,7 +12,7 @@
 # Each import cohort's mass is shifted forward by that lifetime and split three
 # ways — discard / kept-in-place / telecom second life — producing an
 # annual end-of-life waste curve. Uncertainty is propagated by Latin-Hypercube
-# Monte Carlo over 29 parameters; Sobol indices identify the drivers.
+# Monte Carlo over 32 parameters; Sobol indices identify the drivers.
 #
 # **Run it:** `python forge2026.py` (or run all cells). **Test it:**
 # `pytest test_forge2026.py`.
@@ -225,7 +225,7 @@ if RUN:
 # %% [markdown]
 # ## Cell 3 — inputs (single source of truth)
 # No number appears elsewhere in the notebook; every other cell reads from here.
-# The import envelope (below) is the data extracted from `image.png`.
+# The import envelope (below) is the data extracted from `data/import_envelope_table.png`.
 
 # %%
 # ── 1. IMPORT ENVELOPE — tonnes, 2018-2036 ────────────────────────────
@@ -318,9 +318,12 @@ CORRECTIONS = {
    "Paper states T_ref = 293 K and calls it 25 degC. 293.15 K is 20 degC; "
    "25 degC is 298.15 K. Using 298.15.",
 
- "conversion_embedded":
-   "The 6-11 kg/kWh conversion is already applied to the 2026+ forecast rows "
-   "and is embedded in the envelope width. It is NOT sampled separately.",
+ "conversion_explicit":
+   "Forecast years 2026-2036 are stored as energy (Shah 2026, Table 7, GWh) "
+   "and converted to mass here at CONV_LO = 8.0 and CONV_HI = 11.5 kg/kWh "
+   "(datasheets of the residential LFP products listed by IEEFA). The low "
+   "forecast is paired with the light pack and the high forecast with the "
+   "heavy pack; the conversion is not sampled separately.",
 }
 
 
@@ -560,8 +563,8 @@ if RUN:
 # only on month index and drawn parameters. The monthly profile repeats
 # identically every year, so one year of damage is a constant scalar `D` and
 # time-to-threshold inverts in closed form: `L = ln(SOH_start / SOH_end) / D`.
-# No stepping, no per-cohort engine calls — this is what makes ~32k Saltelli
-# runs affordable.
+# No stepping, no per-cohort engine calls — this is what makes the 139,264
+# Saltelli runs affordable.
 
 # %%
 def stress_T(T_K, a_T1, a_T2, T_ref=None):
@@ -1973,7 +1976,7 @@ if RUN:
                 "n_base/n_slope/dod_base/dod_slope/soc_base/soc_slope",
             "CAL_DOD": CAL_DOD,
             "share_band": "boundaries bracket the 2024/2025 anchors; spec §2.2 "
-                          "governs over image (1).png where they differ "
+                          "governs over data/reference_output_figure.png where they differ "
                           "(SHARE_HIGH_PTS[2036]=0.60)",
         },
         "known_simplifications": [

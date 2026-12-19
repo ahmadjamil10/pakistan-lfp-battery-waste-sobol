@@ -5,6 +5,13 @@ v2 (paper v3.4 figure pass): panels (a) and (b) with headers, larger fonts,
 darker x gridlines, sentence case, policy names spelled out, and a separator
 line between the arisings rows and the collected rows.
 """
+# Run from anywhere: locate the repository root, import the model from there,
+# and read/write out/ relative to it.
+import os, sys, pathlib
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_ROOT))
+os.chdir(_ROOT)
+os.makedirs("out/fig", exist_ok=True)
 import os
 os.environ["FORGE_RUN"] = "0"
 import textwrap
@@ -42,7 +49,7 @@ fig, ax = plt.subplots(1, 2, figsize=(17.0, 7.0),
 
 
 def panel(a, data, xlabel, title, fmt, xlim=None, xticks=None):
-    v = a.violinplot(data, positions=pos, vert=False, widths=.82,
+    v = a.violinplot(data, positions=pos, orientation="horizontal", widths=.82,
                      showextrema=False, showmedians=False)
     for body, c in zip(v["bodies"], cols):
         body.set_facecolor(c); body.set_alpha(.55)

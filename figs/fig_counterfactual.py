@@ -5,6 +5,13 @@ v2 (paper v3.4 figure pass): no title, larger fonts, no gridlines, sentence
 case, axes "Year" and "End-of-life arisings (kt)", wider label and tick
 padding, x tick labels at 45 degrees.
 """
+# Run from anywhere: locate the repository root, import the model from there,
+# and read/write out/ relative to it.
+import os, sys, pathlib
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_ROOT))
+os.chdir(_ROOT)
+os.makedirs("out/fig", exist_ok=True)
 import os
 os.environ["FORGE_RUN"] = "0"
 import numpy as np, matplotlib
