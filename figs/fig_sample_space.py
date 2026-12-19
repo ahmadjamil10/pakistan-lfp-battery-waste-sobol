@@ -10,7 +10,7 @@ import os, sys, pathlib
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
 os.chdir(_ROOT)
-os.makedirs("out/fig", exist_ok=True)
+os.makedirs("out/paper_figures", exist_ok=True)
 import os
 os.environ["FORGE_RUN"] = "0"
 import numpy as np, matplotlib
@@ -67,5 +67,5 @@ ax.legend(handles=[
     Line2D([], [], c="#1f4e79", lw=1.3, label="Median, residential"),
 ], fontsize=FS_LEGEND, loc="upper left", framealpha=.94)
 plt.tight_layout()
-fig.savefig("out/fig/03_sample_space.png", dpi=600, bbox_inches="tight")
-print("wrote out/fig/03_sample_space.png")
+fig.savefig("out/paper_figures/figure2_import_envelope.png", dpi=600, bbox_inches="tight")
+print("wrote out/paper_figures/figure2_import_envelope.png")

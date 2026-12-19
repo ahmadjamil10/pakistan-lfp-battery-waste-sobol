@@ -12,7 +12,7 @@ import os, sys, pathlib
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
 os.chdir(_ROOT)
-os.makedirs("out/fig", exist_ok=True)
+os.makedirs("out/paper_figures", exist_ok=True)
 import textwrap
 import numpy as np, pandas as pd, matplotlib
 matplotlib.use("Agg")
@@ -108,5 +108,5 @@ cb = fig.colorbar(im, ax=ax, fraction=0.045, pad=0.03)
 cb.set_label("Sobol index (shared scale)", fontsize=FS_CBAR)
 cb.ax.tick_params(labelsize=FS_CBAR)
 fig.tight_layout()
-fig.savefig("out/fig/09_sobol_heatmap.png", dpi=600, bbox_inches="tight")
-print(f"wrote out/fig/09_sobol_heatmap.png — {n} of {len(keep)} parameters")
+fig.savefig("out/paper_figures/figure6_sobol_heatmap.png", dpi=600, bbox_inches="tight")
+print(f"wrote out/paper_figures/figure6_sobol_heatmap.png — {n} of {len(keep)} parameters")

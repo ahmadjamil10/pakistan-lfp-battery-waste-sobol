@@ -11,7 +11,7 @@ import os, sys, pathlib
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
 os.chdir(_ROOT)
-os.makedirs("out/fig", exist_ok=True)
+os.makedirs("out/paper_figures", exist_ok=True)
 import os
 os.environ["FORGE_RUN"] = "0"
 import numpy as np, matplotlib
@@ -118,5 +118,5 @@ for axis, tag in ((a, "(a)"), (b, "(b)")):
     bb = axis.get_window_extent(rend).transformed(inv)
     fig.text((bb.x0 + bb.x1) / 2, y_bot - 0.05, tag, ha="center", va="top",
              fontsize=FS_PANEL)
-fig.savefig("out/fig/03_temperature.png", dpi=600, bbox_inches="tight")
-print("wrote out/fig/03_temperature.png")
+fig.savefig("out/paper_figures/figure3_cell_temperature.png", dpi=600, bbox_inches="tight")
+print("wrote out/paper_figures/figure3_cell_temperature.png")

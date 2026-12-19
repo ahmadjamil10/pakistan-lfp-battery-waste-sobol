@@ -16,7 +16,7 @@ import os, sys, pathlib
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
 os.chdir(_ROOT)
-os.makedirs("out/fig", exist_ok=True)
+os.makedirs("out/paper_figures", exist_ok=True)
 import os
 os.environ["FORGE_RUN"] = "0"
 import numpy as np

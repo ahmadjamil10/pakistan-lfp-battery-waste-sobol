@@ -186,7 +186,7 @@ python -m venv .venv
 # 3. Full model: Monte Carlo + Sobol (under 1 min); writes out/
 .venv/bin/python forge2026.py
 
-# 4. Paper figures 2–6 (run step 3 first); written to out/fig/
+# 4. Paper figures 2–6 (run step 3 first); written to out/paper_figures/
 .venv/bin/python figs/fig_sample_space.py        # Figure 2
 .venv/bin/python figs/fig_temperature.py         # Figure 3
 .venv/bin/python figs/fig_counterfactual.py      # Figure 4
@@ -207,7 +207,8 @@ python -m venv .venv
 | `08_counterfactual_raw` | The same runs with second life disabled |
 | `09_sobol*` | S1 and ST indices for each output |
 | `10_manifest.json` | Seed, parameter bands, corrections, unsourced constants and headline results |
-| `fig/*.png` | All figures (600 dpi) |
+| `fig/*.png` | Model diagnostic figures (600 dpi) |
+| `paper_figures/*.png` | The paper's Figures 2–6, from `figs/*.py` (600 dpi) |
 
 Tables are written as Parquet.
 

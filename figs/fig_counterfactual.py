@@ -11,7 +11,7 @@ import os, sys, pathlib
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT))
 os.chdir(_ROOT)
-os.makedirs("out/fig", exist_ok=True)
+os.makedirs("out/paper_figures", exist_ok=True)
 import os
 os.environ["FORGE_RUN"] = "0"
 import numpy as np, matplotlib
@@ -55,6 +55,6 @@ a.legend(handles=[
     Line2D([], [], c="#e34948", lw=1.4, ls="--", label="No diversion, median"),
 ], fontsize=FS_LEGEND, loc="upper right", framealpha=.94)
 plt.tight_layout()
-fig.savefig("out/fig/08_counterfactual.png", dpi=600, bbox_inches="tight")
-print("wrote out/fig/08_counterfactual.png; mass rel diff",
+fig.savefig("out/paper_figures/figure4_counterfactual.png", dpi=600, bbox_inches="tight")
+print("wrote out/paper_figures/figure4_counterfactual.png; mass rel diff",
       abs(W.sum() - W_cf.sum()) / W.sum())
