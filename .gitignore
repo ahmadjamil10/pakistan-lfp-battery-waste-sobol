@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+*.egg-info/
 
 # Virtual environment
 .venv/
@@ -12,5 +13,5 @@ __pycache__/
 # OS
 .DS_Store
 
-# Generated model outputs — reproduce with:  python forge2026.py
-out/
+# Model outputs: recreate with  python scripts/run_model.py
+results/

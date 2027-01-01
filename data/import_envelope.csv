@@ -1,0 +1,15 @@
+year,period,low_tonnes,high_tonnes,low_gwh,high_gwh
+2018,measured,151,349,,
+2019,measured,365,607,,
+2020,measured,515,2609,,
+2021,measured,1228,4177,,
+2022,measured,1260,3961,,
+2023,measured,658,3146,,
+2024,measured,1191,7680,,
+2025,measured,4123,23510,,
+2026,forecast,,,5.86,5.86
+2027,forecast,,,6.9,8.3
+2028,forecast,,,9.3,14
+2029,forecast,,,11.7,22.4
+2030,forecast,,,13.3,32.5
+2036,forecast,,,22,58

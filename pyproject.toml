@@ -1,0 +1,15 @@
+[project]
+name = "lfp_waste"
+version = "1.0.0"
+description = "Magnitude and timing of residential LFP battery waste in Pakistan: cohort model, Monte Carlo and Sobol sensitivity analysis"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [{ name = "Ahmad Jamil" }]
+
+[tool.setuptools]
+packages = ["lfp_waste"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

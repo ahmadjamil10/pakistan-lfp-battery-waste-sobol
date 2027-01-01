@@ -1,19 +1,17 @@
-# FORGE 2026 — runtime + tooling dependencies
-# Install:  python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# Install:  python -m venv .venv  then  pip install -r requirements.txt
 
-# --- scientific runtime ---
+# model
 numpy>=1.26
 pandas>=2.1
 scipy>=1.11
-matplotlib>=3.10      # orientation= in violinplot (figs/fig_distributions.py)
-SALib==1.5.2          # pinned: the paper used 1.5.2; Saltelli column ordering is version-sensitive
-pyarrow>=15.0         # parquet backend for pandas.to_parquet
+SALib==1.5.2          # pinned: the paper used 1.5.2, and Saltelli column order depends on the version
+pyarrow>=15.0         # saves results as .parquet
 
-# --- testing ---
+# figures
+matplotlib>=3.10      # 3.10+ for horizontal violin plots (Figure 5)
+
+# checks
 pytest>=8.0
 
-# --- notebook generation / execution ---
-jupytext>=1.16        # forge2026.py (percent)  ->  forge2026.ipynb
-nbformat>=5.9
-nbconvert>=7.10
-ipykernel>=6.29
+# notebook
+jupyter
