@@ -2,7 +2,7 @@
 
 ## `import_envelope.csv`
 
-Imports of lithium-ion batteries into Pakistan, as the lower and upper bounds of an envelope. Years 2031–2035 have no data and are interpolated in the model.
+Imports of lithium-ion batteries into Pakistan, as the lower and upper bounds of an envelope. Customs records do not separate battery types, so the model treats these imports as LFP, which has replaced lead-acid in Pakistani home storage (see the paper's introduction). Years 2031–2035 have no data and are interpolated in the model.
 
 | Column | Years | Unit | Source |
 |---|---|---|---|

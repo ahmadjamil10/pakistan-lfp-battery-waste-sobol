@@ -162,7 +162,7 @@ PARAM_ORDER = {          # parameter -> column in the unit hypercube
     "E_A": 30, "a_d1": 31,
 }
 
-# The end-of-life split (telecom / kept at home / discarded) is a Dirichlet
+# The end-of-life split (second life / kept at home / discarded) is a Dirichlet
 # draw built from two independent columns by stick-breaking.
 FORK_COLS = (21, 22)
 FORK_ALPHA = (1.5, 3.0, 5.5)          # mean fractions 0.15 / 0.30 / 0.55
@@ -177,37 +177,37 @@ Q_BETA = 0.33
 # Plain-language names, used in tables and figures.
 PARAM_LABELS = {
     "p": "Position in the import envelope",
-    "q_resid": "Independent part of the residential share",
-    "m_jitter_sd": "Amplitude of the year-to-year reporting perturbation",
-    "T_offset": "Enclosure and self-heating rise above ambient",
-    "w_shared": "Position in the seven-city climate band",
-    "w_spread": "Month-to-month deviation from that position",
+    "q_resid": "Residential share, part not tied to import volume",
+    "m_jitter_sd": "Year-to-year noise in the import records",
+    "T_offset": "Extra heat inside the battery enclosure",
+    "w_shared": "Position in the seven-city temperature band",
+    "w_spread": "Month-to-month wander within that band",
     "warming_rate": "Warming trend",
-    "defect_2018": "Defection fraction in 2018",
-    "defect_2036": "Defection fraction in 2036",
-    "y_mid": "Midpoint year of the defection curve",
-    "soh_retire18": "Retirement health of the 2018 cohort",
-    "soh_retire36": "Retirement health of the 2036 cohort",
-    "soh_eol_keep": "Health at which a battery retained in the home is finished",
-    "soh_eol_tel": "Health at which a telecom battery is finished",
-    "T_tel": "Telecom site temperature",
-    "SOC_tel": "State of charge in telecom use",
+    "defect_2018": "Share of homes mostly off-grid in 2018",
+    "defect_2036": "Share of homes mostly off-grid in 2036",
+    "y_mid": "Year the move off-grid is half complete",
+    "soh_retire18": "Health at retirement, 2018 import year",
+    "soh_retire36": "Health at retirement, 2036 import year",
+    "soh_eol_keep": "Health at which a kept-at-home battery is discarded",
+    "soh_eol_tel": "Health at which a second-life battery is discarded",
+    "T_tel": "Battery temperature at telecom sites",
+    "SOC_tel": "Charge level in telecom use",
     "DOD_tel": "Depth of discharge in telecom use",
     "N_tel_base": "Telecom cycling rate in 2018",
     "N_tel_growth": "Growth in telecom cycling to 2036",
-    "refurb_gain": "Health gained by refurbishment at transfer",
+    "refurb_gain": "Health gained by refurbishment for second life",
     "divert_mid": "Year the second-life market is half developed",
-    "coll_u1": "Coordinate setting the eventual collection rate",
-    "coll_u2": "Coordinate setting the collection midpoint year",
-    "coll_mult_keep": "Recovery multiplier, retained stream",
-    "coll_mult_divert": "Recovery multiplier, repurposed stream",
-    "early_loss": "Fraction lost early to failure or theft",
-    "derate_frac": "Cycle-damage multiplier above the 45 °C threshold",
-    "life_cv": "Spread of service life within a cohort",
-    "E_A": "Activation energy",
-    "a_d1": "Depth-of-discharge coefficient",
-    "fork_divert": "Coordinate setting the repurposed fraction",
-    "fork_keep": "Coordinate setting the retained fraction",
+    "coll_u1": "Eventual collection rate (position in policy range)",
+    "coll_u2": "Collection ramp-up year (position in policy range)",
+    "coll_mult_keep": "Collection multiplier, kept-at-home batteries",
+    "coll_mult_divert": "Collection multiplier, second-life batteries",
+    "early_loss": "Share lost in the first year (failure or theft)",
+    "derate_frac": "Cycle-ageing reduction above 45 °C",
+    "life_cv": "Spread of service life within one import year",
+    "E_A": "Activation energy (how much heat speeds up ageing)",
+    "a_d1": "Depth-of-discharge ageing coefficient",
+    "fork_divert": "Share of retired batteries sent to second life",
+    "fork_keep": "Share of retired batteries kept at home",
 }
 
 

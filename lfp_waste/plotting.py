@@ -218,7 +218,7 @@ def fig_second_life(W, W_no_second_life):
     ax.set_xlim(HORIZON_START, _plot_end(W))
     ax.set_ylim(bottom=0)
     ax.set_xlabel("Year")
-    ax.set_ylabel("End-of-life arisings (kt per year)")
+    ax.set_ylabel("End-of-life waste (kt per year)")
     ax.legend(handles=[
         Patch(facecolor=TEAL, alpha=0.3, label="With second life, P10–P90"),
         Line2D([], [], c=TEAL, lw=2.0, label="With second life, median"),
@@ -321,8 +321,8 @@ def fig_sobol_heatmap(sobol, st_floor=0.10, wrap=30):
         sp.set_visible(False)
     top = ax.secondary_xaxis("top")
     top.set_xticks([0.5, 2.5, 4.5])
-    top.set_xticklabels(["Arisings to 2050\n(magnitude)", "Peak year\n(timing)",
-                         "Collected mass\n(announced policy)"])
+    top.set_xticklabels(["Waste to 2050\n(how much)", "Peak year\n(when)",
+                         "Collected\n(announced policy)"])
     top.tick_params(length=0)
     top.spines["top"].set_visible(False)
     cb = fig.colorbar(im, ax=ax, fraction=0.045, pad=0.03)
