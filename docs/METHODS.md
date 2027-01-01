@@ -2,7 +2,8 @@
 
 This page explains how the model is built and why. The paper gives the
 equations; this page gives the reasoning behind them and points to the code
-that implements each part.
+that implements each part. Terms are explained in the glossary in the
+[README](../README.md#glossary); every input is listed in [INPUTS.md](INPUTS.md).
 
 ## 1. The model in one paragraph
 

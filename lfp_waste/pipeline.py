@@ -3,7 +3,7 @@
     python scripts/run_model.py            # writes results/
 
 Only tables and a manifest are written; figures are drawn separately from
-these files (scripts/make_figures.py, notebooks/walkthrough.ipynb).
+these files (scripts/make_figures.py, notebooks/lfp_waste_model.ipynb).
 """
 
 import json
